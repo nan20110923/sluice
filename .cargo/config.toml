@@ -1,0 +1,10 @@
+[net]
+retry = 5
+
+[http]
+timeout = 180
+low-speed-limit = 1
+multiplexing = false
+
+[build]
+rustflags = []

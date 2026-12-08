@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sluice</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark"></div>
+          <div>
+            <div class="brand-name">Sluice</div>
+            <div class="brand-sub" id="brand-sub">本地请求改写网关</div>
+          </div>
+        </div>
+
+        <nav class="nav">
+          <button class="nav-item active" data-view="overview">概览</button>
+          <button class="nav-item" data-view="upstreams">上游</button>
+          <button class="nav-item" data-view="logs">日志</button>
+          <button class="nav-item" data-view="settings">设置</button>
+        </nav>
+
+        <div class="sidebar-foot">
+          <div class="status-dot" id="side-dot"></div>
+          <span id="side-status">已停止</span>
+        </div>
+      </aside>
+
+      <main class="content">
+        <section class="view active" id="view-overview"></section>
+        <section class="view" id="view-upstreams"></section>
+        <section class="view" id="view-logs"></section>
+        <section class="view" id="view-settings"></section>
+      </main>
+    </div>
+    <div class="toast-host" id="toasts"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
