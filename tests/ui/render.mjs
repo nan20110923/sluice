@@ -3,9 +3,10 @@
  * Headless UI check.
  *
  * Loads the built bundle in jsdom with a stubbed Tauri bridge, clicks each nav
- * item, and asserts the expected content and that the right commands were
- * invoked. This catches wiring mistakes that a screenshot cannot: a view that
- * silently throws, or a button bound to a command that no longer exists.
+ * item, and asserts both content and the commands that were invoked. This
+ * catches wiring mistakes a screenshot cannot: a view that silently throws, a
+ * button bound to a command that no longer exists, or a destructive action
+ * that fires without confirmation.
  */
 
 import { JSDOM } from 'jsdom';
@@ -18,9 +19,7 @@ const repo = path.resolve(here, '../..');
 const dist = path.join(repo, 'dist');
 
 const html = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
-const asset = fs
-  .readdirSync(path.join(dist, 'assets'))
-  .find((f) => f.endsWith('.js'));
+const asset = fs.readdirSync(path.join(dist, 'assets')).find((f) => f.endsWith('.js'));
 
 if (!asset) {
   console.error('no built JS bundle found; run `npx vite build` first');
@@ -40,6 +39,20 @@ const status = {
   autostart: false,
 };
 
+const profile = {
+  id: 'opencode-go',
+  name: 'OpenCode Go',
+  upstream_base: 'https://opencode.ai/inference/go',
+  client_url: 'http://127.0.0.1:{port}/v1/chat/completions',
+  api_key: 'oc_sk_secret',
+  headers: [{ name: 'x-opencode-session', value: '{{session}}' }],
+  session_strategy: null,
+  fixed_session: null,
+  user_agent: null,
+  network_mode: null,
+  selected_models: ['deepseek-v4.1-flash'],
+};
+
 const responses = {
   get_status: status,
   get_config: {
@@ -50,21 +63,7 @@ const responses = {
       user_agent: 'sluice/0.1.0',
       network_mode: 'system',
       active_profile: 'opencode-go',
-      profiles: [
-        {
-          id: 'opencode-go',
-          name: 'OpenCode Go',
-          upstream_base: 'https://opencode.ai/inference/go',
-          client_url: 'http://127.0.0.1:{port}/v1/chat/completions',
-          api_key: 'oc_sk_secret',
-          headers: [{ name: 'x-opencode-session', value: '{{session}}' }],
-          session_strategy: null,
-          fixed_session: null,
-          user_agent: null,
-          network_mode: null,
-          selected_models: ['deepseek-v4.1-flash'],
-        },
-      ],
+      profiles: [profile, { ...profile, id: 'other', name: 'Other Upstream' }],
     },
     token: 'sk-sluice-abcdefghijklmnop',
     client_models_path: null,
@@ -72,21 +71,7 @@ const responses = {
     auto_heal: true,
     autostart: false,
   },
-  list_profiles: [
-    {
-      id: 'opencode-go',
-      name: 'OpenCode Go',
-      upstream_base: 'https://opencode.ai/inference/go',
-      client_url: 'http://127.0.0.1:{port}/v1/chat/completions',
-      api_key: 'oc_sk_secret',
-      headers: [{ name: 'x-opencode-session', value: '{{session}}' }],
-      session_strategy: null,
-      fixed_session: null,
-      user_agent: null,
-      network_mode: null,
-      selected_models: ['deepseek-v4.1-flash'],
-    },
-  ],
+  list_profiles: [profile, { ...profile, id: 'other', name: 'Other Upstream' }],
   check_client_drift: { kinds: ['duplicates'], path: '/Users/test/.workbuddy/models.json' },
   load_cached_models: [
     {
@@ -154,7 +139,9 @@ const responses = {
   set_auto_apply: null,
   set_auto_heal: null,
   set_selected_models: null,
-  save_profile: { id: 'opencode-go' },
+  save_profile: { ...profile, id: 'opencode-go' },
+  delete_profile: null,
+  set_active_profile: status,
   sync_client_models: {
     added: 1,
     updated: 0,
@@ -168,6 +155,17 @@ const responses = {
 const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'http://localhost/' });
 const { window } = dom;
 
+// jsdom lacks these; WebKit (the real target) has all of them.
+window.matchMedia = (query) => ({
+  matches: query.includes('prefers-color-scheme: dark'),
+  media: query,
+  addEventListener() {},
+  removeEventListener() {},
+  addListener() {},
+  removeListener() {},
+});
+window.requestAnimationFrame = (cb) => window.setTimeout(() => cb(Date.now()), 0);
+
 window.__TAURI__ = {
   core: {
     invoke: async (cmd, args) => {
@@ -180,17 +178,14 @@ window.__TAURI__ = {
 
 window.fetch = async () => ({ ok: true, json: async () => ({}), text: async () => '' });
 
-// jsdom lacks structuredClone; WebKit (the real target) has it.
 if (!window.structuredClone) {
   window.structuredClone = (value) => JSON.parse(JSON.stringify(value));
 }
 
-// Run the bundle inside the jsdom window.
 window.eval(bundle);
 window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-
 const results = [];
 function check(name, ok, detail = '') {
   results.push({ name, ok });
@@ -198,103 +193,265 @@ function check(name, ok, detail = '') {
 }
 
 async function main() {
-  await wait(120);
-
+  await wait(200);
   const doc = window.document;
 
-  check('overview rendered', doc.getElementById('ov-state') !== null);
+  /* ---------------------------------------------------------- overview */
+
+  check('overview rendered', doc.getElementById('ov-host') !== null);
   check(
-    'status shows running',
-    (doc.getElementById('ov-state')?.textContent ?? '').includes('运行中'),
+    'hero readout shows live port',
+    (doc.getElementById('ov-portnum')?.textContent ?? '').includes('8800'),
+  );
+  const pill = doc.getElementById('ov-pill')?.textContent ?? '';
+  check('state pill says running', pill.includes('运行中'), pill.trim());
+  check(
+    'drift banner appears',
+    (doc.getElementById('ov-banner')?.textContent ?? '').includes('重复模型'),
   );
   check(
-    'duplicate banner shown',
-    (doc.getElementById('ov-banner')?.textContent ?? '').includes('重复模型'),
+    'recent request rendered',
+    (doc.getElementById('ov-recent-body')?.textContent ?? '').includes('/v1/chat/completions'),
   );
 
   const nav = [...doc.querySelectorAll('.nav-item')];
   check('four nav items', nav.length === 4, `got ${nav.length}`);
+  check('active nav item marked for a11y', nav[0].getAttribute('aria-current') === 'page');
+  check(
+    'rail power block reflects state',
+    (doc.getElementById('power-state')?.textContent ?? '') === '运行中',
+  );
 
-  // ---- upstreams ----
+  /* --------------------------------------------------------- upstreams */
+
   nav.find((b) => b.dataset.view === 'upstreams').click();
-  await wait(300);
+  await wait(250);
 
   const upRoot = doc.getElementById('view-upstreams');
   check('upstreams view active', upRoot.classList.contains('active'));
+  check('profile listed', (upRoot.textContent ?? '').includes('OpenCode Go'));
   check(
-    'profile listed',
-    (upRoot.textContent ?? '').includes('OpenCode Go'),
-  );
-  check(
-    'models rendered, non-chat excluded',
-    upRoot.querySelectorAll('input[data-model]').length === 1,
-    `checkboxes=${upRoot.querySelectorAll('input[data-model]').length}`,
+    'non-chat model excluded',
+    upRoot.querySelectorAll('[data-model]').length === 1,
+    `found ${upRoot.querySelectorAll('[data-model]').length}`,
   );
   check(
     'selected model pre-checked',
-    upRoot.querySelector('input[data-model="deepseek-v4.1-flash"]')?.checked === true,
+    upRoot.querySelector('[data-model="deepseek-v4.1-flash"]')?.getAttribute('aria-checked') === 'true',
+  );
+  check('editor shows stored key', upRoot.querySelector('#f-key')?.value === 'oc_sk_secret');
+  check(
+    'fixed-session field hidden for inherited strategy',
+    !upRoot.querySelector('#f-fixed-wrap')?.classList.contains('open'),
   );
 
-  // open the editor and confirm the API key is loaded into the form
-  upRoot.querySelector('[data-edit="opencode-go"]').click();
-  await wait(120);
-  const keyInput = upRoot.querySelector('#f-key');
-  check('editor shows stored key', keyInput?.value === 'oc_sk_secret');
+  // Editing reveals the unsaved marker.
+  const nameInput = upRoot.querySelector('#f-name');
+  nameInput.value = 'OpenCode Go (edited)';
+  nameInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await wait(30);
+  check('unsaved marker appears on edit', upRoot.querySelector('#up-unsaved')?.classList.contains('on'));
 
-  // save it back; must round-trip through save_profile
+  // Switching strategy reveals the conditional field from origin.
+  const strategy = upRoot.querySelector('#f-strategy');
+  strategy.value = 'fixed';
+  strategy.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await wait(30);
+  check(
+    'fixed field revealed for fixed strategy',
+    upRoot.querySelector('#f-fixed-wrap')?.classList.contains('open'),
+  );
+
+  // Saving without the required value is blocked and explained.
+  const fixedInput = upRoot.querySelector('#f-fixed');
+  fixedInput.value = '';
   upRoot.querySelector('#f-save').click();
-  await wait(120);
-  check('save_profile invoked', calls.some((c) => c.cmd === 'save_profile'));
+  await wait(80);
+  check('missing fixed value blocks save', !calls.some((c) => c.cmd === 'save_profile'));
+  check('invalid field is flagged', fixedInput.classList.contains('invalid'));
+
+  fixedInput.value = 'fixed-session-value';
+  fixedInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+
+  // Save round-trips through save_profile with the key preserved.
+  upRoot.querySelector('#f-save').click();
+  await wait(220);
   const saved = calls.find((c) => c.cmd === 'save_profile');
+  check('save_profile invoked', Boolean(saved));
   check('saved profile keeps key', saved?.args?.profile?.api_key === 'oc_sk_secret');
   check(
     'saved profile keeps headers',
     saved?.args?.profile?.headers?.[0]?.name === 'x-opencode-session',
   );
+  check('saved profile keeps new name', saved?.args?.profile?.name === 'OpenCode Go (edited)');
 
-  // ---- logs ----
-  nav.find((b) => b.dataset.view === 'logs').click();
-  await wait(150);
+  // Switching with unsaved edits asks inline; it must not silently discard.
+  const nameAgain = upRoot.querySelector('#f-name');
+  nameAgain.value = 'Unsaved Rename';
+  nameAgain.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await wait(40);
+
+  upRoot.querySelector('[data-select="other"]').click();
+  await wait(140);
+  const promptText = upRoot.querySelector('#up-switch-prompt')?.textContent ?? '';
+  check('unsaved switch shows an inline decision', promptText.includes('会丢弃'), promptText.trim().slice(0, 60));
+  check('staying keeps the edit', (upRoot.querySelector('#f-name')?.value ?? '') === 'Unsaved Rename');
+
+  upRoot.querySelector('#sw-stay')?.click();
+  await wait(100);
+  check(
+    'staying dismisses the prompt and keeps the editor',
+    !(upRoot.querySelector('#up-switch-prompt')?.textContent ?? '').includes('会丢弃') &&
+      (upRoot.querySelector('#f-name')?.value ?? '') === 'Unsaved Rename',
+  );
+
+  // Confirming discards the edit and opens the other profile.
+  upRoot.querySelector('[data-select="other"]').click();
+  await wait(140);
+  upRoot.querySelector('#sw-discard')?.click();
+  await wait(160);
+  check(
+    'discarding opens the chosen profile',
+    (upRoot.querySelector('#f-name')?.value ?? '') === 'Other Upstream',
+  );
+
+  // Delete must arm first, never fire on one press.
+  const before = calls.filter((c) => c.cmd === 'delete_profile').length;
+  const delBtn = upRoot.querySelector('[data-delete]');
+  delBtn.click();
+  await wait(60);
+  check(
+    'delete armed, not executed',
+    calls.filter((c) => c.cmd === 'delete_profile').length === before &&
+      (delBtn.textContent ?? '').includes('确认'),
+    (delBtn.textContent ?? '').trim(),
+  );
+  delBtn.click();
+  await wait(200);
+  check(
+    'second press executes delete',
+    calls.filter((c) => c.cmd === 'delete_profile').length === before + 1,
+  );
+
+  /* -------------------------------------------------------------- logs */
+
+  doc.querySelector('.nav-item[data-view="logs"]').click();
+  await wait(220);
   const logRoot = doc.getElementById('view-logs');
   check('logs view active', logRoot.classList.contains('active'));
   check(
     'log row rendered',
     (logRoot.querySelector('#lg-body')?.textContent ?? '').includes('/v1/chat/completions'),
   );
+  check('log count shown', (logRoot.querySelector('#lg-count')?.textContent ?? '').includes('1'));
+
+  const filter = logRoot.querySelector('#lg-filter');
+  filter.value = 'nope-nothing';
+  filter.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await wait(220);
   check(
-    'log count shown',
-    (logRoot.querySelector('#lg-count')?.textContent ?? '').includes('1'),
+    'filtered empty state explains the filter',
+    (logRoot.querySelector('#lg-empty-text')?.textContent ?? '').includes('没有匹配'),
+  );
+  filter.value = '';
+  filter.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await wait(220);
+
+  // Incremental refresh: repeat renders must not rebuild existing rows.
+  const firstRow = logRoot.querySelector('#lg-body tr');
+  doc.dispatchEvent(new window.CustomEvent('sluice:refresh'));
+  await wait(200);
+  check(
+    'unchanged log rows are not rebuilt',
+    logRoot.querySelector('#lg-body tr') === firstRow,
   );
 
-  // ---- settings ----
-  nav.find((b) => b.dataset.view === 'settings').click();
-  await wait(150);
+  // Clear is armed too.
+  const clearBtn = logRoot.querySelector('#lg-clear');
+  clearBtn.click();
+  await wait(50);
+  check(
+    'clear armed, not executed',
+    !calls.some((c) => c.cmd === 'clear_logs'),
+    (clearBtn.textContent ?? '').trim(),
+  );
+
+  // Esc takes back the armed state without ever committing it.
+  doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await wait(50);
+  check(
+    'Escape disarms without executing',
+    clearBtn.dataset.armed !== 'true' &&
+      !calls.some((c) => c.cmd === 'clear_logs') &&
+      (clearBtn.textContent ?? '').includes('清空'),
+    (clearBtn.textContent ?? '').trim(),
+  );
+
+  /* ---------------------------------------------------------- settings */
+
+  doc.querySelector('.nav-item[data-view="settings"]').click();
+  await wait(280);
   const setRoot = doc.getElementById('view-settings');
   check('settings view active', setRoot.classList.contains('active'));
   check(
     'port mode loaded',
-    setRoot.querySelector('#st-port-mode')?.value === 'auto',
+    setRoot.querySelector('#st-port-mode .seg-item[aria-checked="true"]')?.dataset.value === 'auto',
   );
-  check(
-    'client path field present',
-    setRoot.querySelector('#st-client-path') !== null,
-  );
+  check('client path field present', setRoot.querySelector('#st-client-path') !== null);
   check(
     'app paths shown',
     (setRoot.querySelector('#st-path-config')?.textContent ?? '').includes('config.json'),
   );
 
-  // saving settings must hit the individual setters
-  setRoot.querySelector('#st-save').click();
-  await wait(200);
-  for (const cmd of ['set_port_config', 'set_session_defaults', 'set_network_mode', 'set_user_agent']) {
-    check(`${cmd} invoked`, calls.some((c) => c.cmd === cmd));
-  }
+  // Changing a setting saves immediately — there is no Save button.
+  check('no save button on settings', setRoot.querySelector('#st-save') === null);
+  setRoot.querySelector('#st-network .seg-item[data-value="direct"]').click();
+  await wait(140);
+  check(
+    'network mode saves on change',
+    calls.some((c) => c.cmd === 'set_network_mode' && c.args.mode === 'direct'),
+  );
 
-  // back to overview, timer should not leak
-  nav.find((b) => b.dataset.view === 'overview').click();
-  await wait(120);
+  setRoot.querySelector('#st-theme .seg-item[data-value="dark"]').click();
+  await wait(80);
+  check('theme applies to document', doc.documentElement.dataset.theme === 'dark');
+
+  setRoot.querySelector('#st-auto-apply').click();
+  await wait(140);
+  check(
+    'toggle saves on press',
+    calls.some((c) => c.cmd === 'set_auto_apply' && c.args.enabled === false),
+  );
+
+  // Token regeneration is armed.
+  const beforeRegen = calls.filter((c) => c.cmd === 'regenerate_token').length;
+  const regen = setRoot.querySelector('#st-regen');
+  regen.click();
+  await wait(50);
+  check(
+    'regenerate armed, not executed',
+    calls.filter((c) => c.cmd === 'regenerate_token').length === beforeRegen,
+  );
+
+  // Advanced disclosure expands.
+  const adv = setRoot.querySelector('#st-adv');
+  adv.click();
+  await wait(40);
+  check('disclosure expands', setRoot.querySelector('#st-adv-body')?.classList.contains('open'));
+
+  /* ------------------------------------------------------------ shell */
+
+  doc.querySelector('.nav-item[data-view="overview"]').click();
+  await wait(180);
   check('overview active again', doc.getElementById('view-overview').classList.contains('active'));
+
+  doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: '3', metaKey: true, bubbles: true }));
+  await wait(180);
+  check('⌘3 opens logs', doc.getElementById('view-logs').classList.contains('active'));
+
+  doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: '/', metaKey: true, bubbles: true }));
+  await wait(80);
+  check('⌘/ opens the shortcut sheet', doc.getElementById('shortcuts')?.open === true);
 
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

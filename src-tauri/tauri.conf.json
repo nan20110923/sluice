@@ -12,13 +12,19 @@
       {
         "label": "main",
         "title": "Sluice",
-        "width": 980,
-        "height": 680,
-        "minWidth": 900,
-        "minHeight": 620,
+        "width": 1040,
+        "height": 720,
+        "minWidth": 560,
+        "minHeight": 520,
         "visible": false,
         "resizable": true,
-        "titleBarStyle": "Visible"
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 16,
+          "y": 22
+        },
+        "backgroundColor": "#0B0D10"
       }
     ],
     "security": {
@@ -27,8 +33,12 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app"],
-    "icon": ["icons/icon.png"],
+    "targets": [
+      "app"
+    ],
+    "icon": [
+      "icons/icon.png"
+    ],
     "macOS": {
       "minimumSystemVersion": "13.3"
     }

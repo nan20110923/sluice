@@ -1,43 +1,95 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Sluice</title>
     <link rel="stylesheet" href="./style.css" />
+    <script>
+      // Resolve theme before first paint so there is never a flash.
+      try {
+        const saved = localStorage.getItem('sluice.theme') || 'system';
+        const dark =
+          saved === 'dark' ||
+          (saved === 'system' &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      } catch {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    </script>
   </head>
   <body>
-    <div id="app">
-      <aside class="sidebar">
+    <div class="app">
+      <aside class="rail" aria-label="主导航">
+        <div class="rail-drag" data-tauri-drag-region></div>
+
         <div class="brand">
-          <div class="brand-mark"></div>
-          <div>
+          <svg class="brand-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2.6" y="2.6" width="18.8" height="18.8" rx="5.2" stroke="currentColor" stroke-width="1.5" />
+            <path d="M8 7.2v9.6M12 7.2v9.6M16 7.2v9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <path d="M6.2 12h11.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".45" />
+          </svg>
+          <div class="brand-text">
             <div class="brand-name">Sluice</div>
-            <div class="brand-sub" id="brand-sub">本地请求改写网关</div>
+            <div class="brand-sub">本地请求改写网关</div>
           </div>
         </div>
 
-        <nav class="nav">
-          <button class="nav-item active" data-view="overview">概览</button>
-          <button class="nav-item" data-view="upstreams">上游</button>
-          <button class="nav-item" data-view="logs">日志</button>
-          <button class="nav-item" data-view="settings">设置</button>
+        <nav class="nav" aria-label="页面">
+          <button class="nav-item" data-view="overview" aria-current="page" title="概览 ⌘1">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>
+            <span class="nav-label">概览</span>
+            <span class="nav-key">⌘1</span>
+          </button>
+          <button class="nav-item" data-view="upstreams" title="上游 ⌘2">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M6.5 7v10.5a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V7"/><path d="M9.5 7V4.8a1.3 1.3 0 0 1 1.3-1.3h2.4a1.3 1.3 0 0 1 1.3 1.3V7"/><path d="M10 11.5v4M14 11.5v4" opacity=".5"/></svg>
+            <span class="nav-label">上游</span>
+            <span class="nav-key">⌘2</span>
+          </button>
+          <button class="nav-item" data-view="logs" title="日志 ⌘3">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 9.5h6M7 13h9M7 16.5h4"/></svg>
+            <span class="nav-label">日志</span>
+            <span class="nav-key">⌘3</span>
+          </button>
+          <button class="nav-item" data-view="settings" title="设置 ⌘4">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><path d="M19.4 14.5a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.88 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.88.34H9a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.88V9a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1.47z"/></svg>
+            <span class="nav-label">设置</span>
+            <span class="nav-key">⌘4</span>
+          </button>
         </nav>
 
-        <div class="sidebar-foot">
-          <div class="status-dot" id="side-dot"></div>
-          <span id="side-status">已停止</span>
+        <div class="rail-foot">
+          <button class="power" id="power" title="启动或停止代理">
+            <span class="dot" id="power-dot"></span>
+            <span class="power-body">
+              <span class="power-state" id="power-state">已停止</span>
+              <span class="power-addr" id="power-addr">未监听</span>
+            </span>
+          </button>
         </div>
       </aside>
 
-      <main class="content">
+      <main class="stage" id="stage">
         <section class="view active" id="view-overview"></section>
         <section class="view" id="view-upstreams"></section>
         <section class="view" id="view-logs"></section>
         <section class="view" id="view-settings"></section>
       </main>
     </div>
-    <div class="toast-host" id="toasts"></div>
+
+    <div class="toast-host" id="toasts" role="status" aria-live="polite"></div>
+
+    <dialog class="sheet" id="shortcuts">
+      <div class="sheet-head">
+        <div class="sheet-title">键盘快捷键</div>
+        <button class="icon-btn" id="shortcuts-close" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="sheet-body" id="shortcuts-body"></div>
+    </dialog>
+
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

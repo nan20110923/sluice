@@ -19,11 +19,10 @@ open target/release/bundle/Sluice.app
 
 ## 2. 填 API Key
 
-当前配置里已经带上了你的 key（我从现有 `models.json` 复制过去的）。若需更换：
+1. 左侧「上游」→ 点「OpenCode Go」那一行
+2. 在右侧编辑器填入 API Key → 保存（`⌘S` 也可以）
 
-1. 左侧「上游」→ 点「OpenCode Go」那一行 → 编辑
-2. 填入 API Key → 保存
-
+编辑器标题旁出现「未保存」就说明有改动；「取消」或 `Esc` 放弃改动，不会静默丢掉。
 Key 只存在 `~/Library/Application Support/Sluice/config.json`，不会写回客户端。
 
 ## 3. 启动代理
@@ -106,7 +105,7 @@ curl -s -N --noproxy '*' http://127.0.0.1:8800/v1/chat/completions \
 |---|---|
 | Rust 单元测试 | 62 通过 |
 | 代理集成测试 | 12 通过（非流式 / SSE / 4xx / 5xx / 断流 / 断连 / 超大 body / 任意路径 / 鉴权 / Host 校验 / 会话稳定性 / 策略覆盖） |
-| 前端 UI 测试 | 24 通过（四页渲染、模型筛选、编辑回填、设置保存、命令接线） |
+| 前端 UI 测试 | 44 通过（四页渲染、模型筛选、编辑回填、失焦校验、两步删除、Esc 收回、自动保存、快捷键） |
 | 差分测试 vs Node 参考实现 | 7/7 |
 | clippy | 0 warning |
 | 真实上游（`.app` 内代理） | 非流式 200、SSE 13 chunks、`/v1/models` 200、坏 token 401 |

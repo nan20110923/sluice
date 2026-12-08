@@ -1,251 +1,554 @@
 import { api, type AppConfig, type NetworkMode, type SessionStrategy } from '../api';
-import { esc, errorText, toast } from '../ui';
+import {
+  applyTheme,
+  errorText,
+  getThemeChoice,
+  icon,
+  nextFrame,
+  prefersReducedMotion,
+  readFlag,
+  segmented,
+  setSegment,
+  switchControl,
+  toast,
+  toastError,
+  writeFlag,
+  type ThemeChoice,
+} from '../ui';
+
+
+/** Saves as you go; flashes a check next to the thing you changed. */
+function ack(scope: string): void {
+  const el = document.querySelector<HTMLElement>(`[data-ack="${scope}"]`);
+  if (!el) return;
+  el.classList.remove('on');
+  void el.offsetWidth;
+  el.classList.add('on');
+  window.setTimeout(() => el.classList.remove('on'), 1800);
+}
 
 export function mount(root: HTMLElement): void {
   root.innerHTML = `
-    <h1>设置</h1>
-    <p class="hint">端口、自启、客户端路径与会话默认值。</p>
-
-    <div class="card">
-      <div class="card-title">端口</div>
-      <div class="row">
+    <div class="page">
+      <header class="page-head">
         <div>
-          <div class="row-label">模式</div>
-          <div class="hint" style="margin:2px 0 0;">自动模式会优先复用上次成功的端口</div>
+          <h1>设置</h1>
         </div>
-        <select class="field" id="st-port-mode" style="width:140px;">
-          <option value="auto">自动</option>
-          <option value="fixed">固定</option>
-        </select>
-      </div>
-      <div class="row" id="st-port-row" style="display:none;">
-        <span class="row-label">固定端口</span>
-        <input class="field mono" id="st-port-value" style="width:120px;" placeholder="8919" />
-      </div>
-      <div class="row">
-        <span class="row-label">端口范围</span>
-        <span class="row-value mono" id="st-range">8800–8999</span>
-      </div>
-      <div class="row">
-        <span class="row-label">上次成功端口</span>
-        <span class="row-value mono" id="st-last">—</span>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-title">启动</div>
-      <div class="row">
-        <div>
-          <div class="row-label">开机自启</div>
-          <div class="hint" style="margin:2px 0 0;">写入 LaunchAgent，登录时隐藏启动；崩溃后自动拉起</div>
+        <div class="page-actions">
+          <span class="hint">更改立即生效 · 自动保存</span>
         </div>
-        <button class="toggle" id="st-autostart"></button>
-      </div>
-      <div class="row">
-        <span class="row-label">LaunchAgent 文件</span>
-        <span class="row-value mono" id="st-plist">—</span>
-      </div>
-    </div>
+      </header>
 
-    <div class="card">
-      <div class="card-title">客户端</div>
-      <div class="field-group">
-        <label class="field-label">models.json 路径（留空自动探测）</label>
-        <input class="field mono" id="st-client-path" placeholder="~/.workbuddy/models.json" />
-      </div>
-      <div class="row">
-        <span class="row-label">切换上游时自动写入</span>
-        <button class="toggle" id="st-auto-apply"></button>
-      </div>
-      <div class="row">
-        <span class="row-label">检测到漂移时自动修复</span>
-        <button class="toggle" id="st-auto-heal"></button>
-      </div>
-      <div class="row">
-        <div>
-          <div class="row-label">本地令牌</div>
-          <div class="hint mono" id="st-token" style="margin:2px 0 0;">—</div>
+      <div class="section">
+        <span class="label">外观</span>
+        <div class="card">
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">主题</div>
+              <div class="row-hint">跟随系统会随 macOS 外观自动切换</div>
+            </div>
+            <div id="st-theme"></div>
+          </div>
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">减少动态效果</div>
+              <div class="row-hint">系统开启「减弱动态效果」时自动生效；这里可单独覆盖</div>
+            </div>
+            <div class="inline-actions">
+              <span class="saved-flag" data-ack="motion">${icon('check')}已保存</span>
+              <div id="st-motion"></div>
+            </div>
+          </div>
         </div>
-        <button class="btn" id="st-regen">重新生成</button>
       </div>
-      <div class="banner info" style="margin-top:12px; margin-bottom:0;">
-        重新生成令牌会重写所有 Sluice 托管的客户端条目。
-      </div>
-    </div>
 
-    <div class="card">
-      <div class="card-title">会话与网络</div>
-      <div class="row">
-        <div>
-          <div class="row-label">默认会话策略</div>
-          <div class="hint" style="margin:2px 0 0;">上游可用时整体切换后立即生效</div>
+      <div class="section">
+        <span class="label">端口</span>
+        <div class="card">
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">监听端口</div>
+              <div class="row-hint" id="st-port-hint">自动模式优先复用上次成功的端口</div>
+            </div>
+            <div class="inline-actions">
+              <span class="saved-flag" data-ack="port">${icon('check')}已保存</span>
+              <div id="st-port-mode"></div>
+            </div>
+          </div>
+          <div class="reveal" id="st-port-fixed-wrap">
+            <div>
+              <div class="row">
+                <span class="row-label">固定端口</span>
+                <input class="field mono" id="st-port-value" style="width:120px; text-align:right;" inputmode="numeric" placeholder="8800" />
+              </div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">端口范围</div>
+              <div class="row-hint">自动模式在这个区间内挑选空闲端口</div>
+            </div>
+            <span class="row-value" id="st-range">—</span>
+          </div>
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">上次成功端口</div>
+            </div>
+            <span class="row-value strong" id="st-last">—</span>
+          </div>
         </div>
-        <select class="field" id="st-strategy" style="width:150px;">
-          <option value="content">内容哈希</option>
-          <option value="fixed">固定值</option>
-          <option value="passthrough">透传客户端</option>
-        </select>
       </div>
-      <div class="field-group" style="margin-top:10px;">
-        <label class="field-label">会话前缀</label>
-        <input class="field mono" id="st-prefix" placeholder="sluice-" />
-      </div>
-      <div class="row">
-        <div>
-          <div class="row-label">网络模式</div>
-          <div class="hint" style="margin:2px 0 0;">跟随系统会读取 macOS 代理与 HTTP(S)_PROXY</div>
+
+      <div class="section">
+        <span class="label">启动</span>
+        <div class="card">
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">开机自启</div>
+              <div class="row-hint">写入 LaunchAgent，登录时隐藏启动；崩溃后自动拉起</div>
+            </div>
+            <div id="st-autostart"></div>
+          </div>
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">LaunchAgent 文件</div>
+              <div class="hint mono truncate" id="st-plist">—</div>
+            </div>
+            <span class="row-value" id="st-plist-exists">—</span>
+          </div>
         </div>
-        <select class="field" id="st-network" style="width:150px;">
-          <option value="system">跟随系统</option>
-          <option value="direct">直连</option>
-          <option value="custom">自定义</option>
-        </select>
       </div>
-      <div class="field-group" style="margin-top:10px;">
-        <label class="field-label">User-Agent</label>
-        <input class="field mono" id="st-ua" />
+
+      <div class="section">
+        <span class="label">客户端</span>
+        <div class="card">
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">models.json 路径</div>
+              <div class="hint mono truncate" id="st-client-now" title="">留空则自动探测</div>
+            </div>
+          </div>
+          <div style="padding: 4px 0 12px;">
+            <div class="input-wrap">
+              <input class="field mono" id="st-client-path" placeholder="留空自动探测 · ~/.workbuddy/models.json" autocomplete="off" spellcheck="false" />
+              <button class="icon-btn" id="st-client-clear" title="清除自定义路径" aria-label="清除自定义路径">${icon('err', 14)}</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">切换上游时自动写入</div>
+              <div class="row-hint">切换后立刻把模型列表同步给客户端</div>
+            </div>
+            <div id="st-auto-apply"></div>
+          </div>
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">检测到漂移时自动修复</div>
+              <div class="row-hint">托管条目被外部修改时自动补回，有写回上限</div>
+            </div>
+            <div id="st-auto-heal"></div>
+          </div>
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">本地令牌</div>
+              <div class="hint mono" id="st-token">—</div>
+            </div>
+            <button class="btn danger" id="st-regen">${icon('restart')}<span>重新生成</span></button>
+          </div>
+          <div class="reveal" id="st-regen-warn">
+            <div>
+              <div class="banner info" style="margin-top:10px; margin-bottom:12px;">
+                ${icon('info')}
+                <span class="banner-body">重新生成会立刻重写所有托管条目；已连接的客户端需要换成新令牌，否则会收到 401。</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
-    </div>
 
-    <div class="card">
-      <div class="card-title">路径</div>
-      <div class="row"><span class="row-label">配置</span><span class="row-value mono" id="st-path-config">—</span></div>
-      <div class="row"><span class="row-label">日志</span><span class="row-value mono" id="st-path-logs">—</span></div>
-      <div class="row"><span class="row-label">备份</span><span class="row-value mono" id="st-path-backups">—</span></div>
-    </div>
+      <div class="section">
+        <span class="label">会话与网络</span>
+        <div class="card">
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">默认会话策略</div>
+              <div class="row-hint" id="st-strategy-hint">上游未单独配置时使用</div>
+            </div>
+            <div class="select-wrap" style="width:150px;">
+              <select class="field" id="st-strategy">
+                <option value="content">内容哈希</option>
+                <option value="fixed">固定值</option>
+                <option value="passthrough">透传客户端</option>
+              </select>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">会话前缀</div>
+              <div class="row-hint">派生出的会话值会带上这个前缀</div>
+            </div>
+            <input class="field mono" id="st-prefix" style="width:150px; text-align:right;" placeholder="sluice-" autocomplete="off" />
+          </div>
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">网络模式</div>
+              <div class="row-hint">跟随系统会读取 macOS 代理与 HTTP(S)_PROXY</div>
+            </div>
+            <div id="st-network"></div>
+          </div>
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">User-Agent</div>
+              <div class="row-hint">默认如实透传客户端 UA，避免上游按 UA 限流</div>
+            </div>
+          </div>
+          <div style="padding-bottom: 4px;">
+            <input class="field mono" id="st-ua" autocomplete="off" spellcheck="false" />
+          </div>
+        </div>
+      </div>
 
-    <div style="display:flex; gap:8px;">
-      <button class="btn primary" id="st-save">保存设置</button>
+      <div class="section">
+        <div class="card flush">
+          <div style="padding: 0 18px;">
+            <button class="disclosure-trigger" id="st-adv" aria-expanded="false" aria-controls="st-adv-body">
+              ${icon('chevron', 13)}
+              <span>诊断与路径</span>
+            </button>
+            <div class="disclosure-body" id="st-adv-body">
+              <div>
+                <div class="row">
+                  <span class="row-label">配置</span>
+                  <span class="row-value" id="st-path-config">—</span>
+                </div>
+                <div class="row">
+                  <span class="row-label">日志</span>
+                  <span class="row-value" id="st-path-logs">—</span>
+                </div>
+                <div class="row" style="border-bottom:none;">
+                  <span class="row-label">备份</span>
+                  <span class="row-value" id="st-path-backups">—</span>
+                </div>
+                <div style="height:12px;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   `;
 
   void boot(root);
-
-  const portMode = root.querySelector<HTMLSelectElement>('#st-port-mode')!;
-  portMode.addEventListener('change', () => {
-    const row = root.querySelector<HTMLElement>('#st-port-row')!;
-    row.style.display = portMode.value === 'fixed' ? 'flex' : 'none';
-  });
-
-  root.querySelector<HTMLButtonElement>('#st-autostart')!.addEventListener('click', async () => {
-    const btn = root.querySelector<HTMLButtonElement>('#st-autostart')!;
-    const next = !btn.classList.contains('on');
-    try {
-      const status = await api.setAutostart(next);
-      btn.classList.toggle('on', status.enabled);
-      toast(status.enabled ? '已启用开机自启' : '已关闭开机自启', 'ok', 5200);
-    } catch (err) {
-      toast(errorText(err), 'err', 8000);
-    }
-  });
-
-  root.querySelector<HTMLButtonElement>('#st-auto-apply')!.addEventListener('click', async (e) => {
-    const btn = e.currentTarget as HTMLButtonElement;
-    const next = !btn.classList.contains('on');
-    await api.setAutoApply(next);
-    btn.classList.toggle('on', next);
-  });
-
-  root.querySelector<HTMLButtonElement>('#st-auto-heal')!.addEventListener('click', async (e) => {
-    const btn = e.currentTarget as HTMLButtonElement;
-    const next = !btn.classList.contains('on');
-    await api.setAutoHeal(next);
-    btn.classList.toggle('on', next);
-  });
-
-  root.querySelector<HTMLButtonElement>('#st-regen')!.addEventListener('click', async () => {
-    try {
-      const token = await api.regenerateToken();
-      const el = root.querySelector<HTMLElement>('#st-token');
-      if (el) el.textContent = `${token.slice(0, 16)}…`;
-      toast('已生成新令牌并同步客户端', 'ok', 5200);
-    } catch (err) {
-      toast(errorText(err), 'err', 8000);
-    }
-  });
-
-  root.querySelector<HTMLButtonElement>('#st-save')!.addEventListener('click', async () => {
-    const mode = portMode.value as 'auto' | 'fixed';
-    const valueRaw = root.querySelector<HTMLInputElement>('#st-port-value')!.value.trim();
-    const value = valueRaw ? Number(valueRaw) : null;
-
-    try {
-      await api.setPortConfig(mode, value);
-
-      const strategy = root.querySelector<HTMLSelectElement>('#st-strategy')!.value as SessionStrategy;
-      const prefix = root.querySelector<HTMLInputElement>('#st-prefix')!.value.trim();
-      await api.setSessionDefaults(strategy, prefix || undefined);
-
-      const network = root.querySelector<HTMLSelectElement>('#st-network')!.value as NetworkMode;
-      await api.setNetworkMode(network);
-
-      const ua = root.querySelector<HTMLInputElement>('#st-ua')!.value.trim();
-      await api.setUserAgent(ua);
-
-      const clientPath = root.querySelector<HTMLInputElement>('#st-client-path')!.value.trim();
-      await api.setClientPath(clientPath);
-
-      toast('设置已保存', 'ok', 4200);
-      window.dispatchEvent(new CustomEvent('sluice:status'));
-      void boot(root);
-    } catch (err) {
-      toast(errorText(err), 'err', 8000);
-    }
-  });
+  wire(root);
 }
+
+/* -------------------------------------------------------------------- boot */
 
 async function boot(root: HTMLElement): Promise<void> {
   try {
-    const [cfg, status, autostart, paths] = await Promise.all([
+    const [config, autostart, appPaths] = await Promise.all([
       api.config(),
-      api.status(),
       api.autostartStatus(),
       api.appPaths(),
     ]);
-
-    fill(root, cfg, status.autostart, autostart.enabled, autostart.plist_path, paths);
+    fill(root, config, autostart.enabled, autostart.plist_path, autostart.executable_exists, appPaths);
   } catch (err) {
-    toast(errorText(err), 'err', 8000);
+    toastError(err, '设置未能加载');
   }
 }
 
 function fill(
   root: HTMLElement,
-  cfg: AppConfig,
+  config: AppConfig,
   autostartEnabled: boolean,
-  plistEnabled: boolean,
   plistPath: string,
-  paths: { config: string; logs: string; backups: string },
+  executableExists: boolean,
+  appPaths: { config: string; logs: string; backups: string },
 ): void {
-  const port = cfg.global.port;
-  const mode = root.querySelector<HTMLSelectElement>('#st-port-mode')!;
-  mode.value = port.mode;
-  root.querySelector<HTMLElement>('#st-port-row')!.style.display =
-    port.mode === 'fixed' ? 'flex' : 'none';
+  /* ---- theme ---- */
+  const themeHost = root.querySelector<HTMLElement>('#st-theme')!;
+  const choice = getThemeChoice();
+  const themeSeg = segmented(
+    [
+      { value: 'system', label: '跟随系统' },
+      { value: 'light', label: '浅色' },
+      { value: 'dark', label: '深色' },
+    ],
+    choice,
+    (value) => {
+      applyTheme(value as ThemeChoice);
+      setSegment(themeSeg, value);
+      ack('theme');
+    },
+    '主题外观',
+    'st-theme',
+  );
+  themeHost.replaceWith(themeSeg);
 
-  root.querySelector<HTMLInputElement>('#st-port-value')!.value = port.value?.toString() ?? '';
+  /* ---- reduced motion (informational override) ---- */
+  const motionHost = root.querySelector<HTMLElement>('#st-motion')!;
+  const osReduce = prefersReducedMotion();
+  const storedReduce = readFlag('sluice.reduceMotion');
+  const motionOn = storedReduce === null ? osReduce : storedReduce === 'true';
+  const motionSwitch = switchControl(motionOn, (next) => {
+    writeFlag('sluice.reduceMotion', String(next));
+    document.documentElement.classList.toggle('force-reduce', next);
+    ack('motion');
+    return next;
+  });
+  motionSwitch.id = 'st-motion';
+  motionHost.replaceWith(motionSwitch);
+
+  /* ---- port ---- */
+  const port = config.global.port;
+  const fixedWrap = root.querySelector<HTMLElement>('#st-port-fixed-wrap')!;
+  const portHint = root.querySelector<HTMLElement>('#st-port-hint')!;
+  const portValue = root.querySelector<HTMLInputElement>('#st-port-value')!;
+  portValue.value = port.value?.toString() ?? '';
+
+  const syncPortMode = (mode: 'auto' | 'fixed') => {
+    fixedWrap.classList.toggle('open', mode === 'fixed');
+    portHint.textContent =
+      mode === 'fixed'
+        ? '固定端口被占用时启动会失败，并给出占用提示'
+        : '自动模式优先复用上次成功的端口';
+  };
+  syncPortMode(port.mode);
+
+  const portHost = root.querySelector<HTMLElement>('#st-port-mode')!;
+  const portSeg = segmented(
+    [
+      { value: 'auto', label: '自动' },
+      { value: 'fixed', label: '固定' },
+    ],
+    port.mode,
+    async (value) => {
+      const mode = value as 'auto' | 'fixed';
+      setSegment(portSeg, value);
+      syncPortMode(mode);
+      if (mode === 'fixed' && !portValue.value.trim()) {
+        portValue.focus();
+        return;
+      }
+      await savePort(mode, mode === 'fixed' ? Number(portValue.value) : null);
+    },
+    '端口模式',
+    'st-port-mode',
+  );
+  portHost.replaceWith(portSeg);
+
+  portValue.addEventListener('change', () => {
+    const n = Number(portValue.value);
+    if (!Number.isFinite(n) || n <= 0) {
+      portValue.classList.add('invalid');
+      return;
+    }
+    portValue.classList.remove('invalid');
+    if (portSeg.querySelector('[aria-checked="true"]')?.getAttribute('data-value') === 'fixed') {
+      void savePort('fixed', n);
+    }
+  });
+
+  /* ---- autostart ---- */
+  const autostartHost = root.querySelector<HTMLElement>('#st-autostart')!;
+  const autostartSwitch = switchControl(autostartEnabled, async (next) => {
+      const status = await api.setAutostart(next);
+      const plist = root.querySelector<HTMLElement>('#st-plist');
+      if (plist) plist.textContent = status.plist_path;
+      const exists = root.querySelector<HTMLElement>('#st-plist-exists');
+      if (exists) exists.textContent = status.executable_exists ? '可执行文件存在' : '可执行文件缺失';
+      toast(status.enabled ? '已启用开机自启' : '已关闭开机自启', { kind: 'ok', ttl: 2800 });
+      return status.enabled;
+    });
+  autostartSwitch.id = 'st-autostart';
+  autostartHost.replaceWith(autostartSwitch);
+
+  /* ---- client ---- */
+  const pathInput = root.querySelector<HTMLInputElement>('#st-client-path')!;
+  pathInput.value = config.client_models_path ?? '';
+  root.querySelector<HTMLButtonElement>('#st-client-clear')!.addEventListener('click', async () => {
+    pathInput.value = '';
+    await api.setClientPath('');
+    toast('已恢复自动探测', { kind: 'ok', ttl: 2400 });
+    void boot(root);
+  });
+  pathInput.addEventListener('change', async () => {
+    try {
+      await api.setClientPath(pathInput.value.trim());
+      toast('已更新客户端路径', { kind: 'ok', ttl: 2400 });
+      void boot(root);
+    } catch (err) {
+      toastError(err, '路径未保存');
+    }
+  });
+
+  const autoApply = switchControl(config.auto_apply_on_switch, async (next) => {
+    await api.setAutoApply(next);
+    return next;
+  });
+  autoApply.id = 'st-auto-apply';
+  root.querySelector<HTMLElement>('#st-auto-apply')!.replaceWith(autoApply);
+
+  const autoHeal = switchControl(config.auto_heal, async (next) => {
+    await api.setAutoHeal(next);
+    return next;
+  });
+  autoHeal.id = 'st-auto-heal';
+  root.querySelector<HTMLElement>('#st-auto-heal')!.replaceWith(autoHeal);
+
+  const regen = root.querySelector<HTMLButtonElement>('#st-regen')!;
+  const regenWarn = root.querySelector<HTMLElement>('#st-regen-warn')!;
+
+  // Arming shows the consequence where the user is looking, then retracts.
+  const disarmRegen = () => {
+    regen.dataset.armed = 'false';
+    regen.classList.remove('armed');
+    if (regen.isConnected) regen.innerHTML = `${icon('restart')}<span>重新生成</span>`;
+    regenWarn.classList.remove('open');
+    regen.removeEventListener('sluice:disarm', disarmRegen);
+  };
+  regen.addEventListener('sluice:disarm', disarmRegen);
+
+  regen.addEventListener('click', async () => {
+    if (regen.dataset.armed !== 'true') {
+      regen.dataset.armed = 'true';
+      regen.classList.add('armed');
+      regen.innerHTML = `${icon('warn')}<span>确认重新生成</span>`;
+      regenWarn.classList.add('open');
+      regen.addEventListener('sluice:disarm', disarmRegen);
+      window.setTimeout(() => {
+        if (regen.dataset.armed === 'true') disarmRegen();
+      }, 4000);
+      return;
+    }
+    disarmRegen();
+    regen.disabled = true;
+    try {
+      const token = await api.regenerateToken();
+      const el = root.querySelector<HTMLElement>('#st-token');
+      if (el) el.textContent = `${token.slice(0, 18)}…`;
+      toast('已生成新令牌并重写托管条目', { kind: 'ok', ttl: 5200 });
+      window.dispatchEvent(new CustomEvent('sluice:status'));
+    } catch (err) {
+      toastError(err, '令牌未改变');
+    } finally {
+      regen.disabled = false;
+      regen.innerHTML = `${icon('restart')}<span>重新生成</span>`;
+    }
+  });
+
+  /* ---- session / network ---- */
+  const strategy = root.querySelector<HTMLSelectElement>('#st-strategy')!;
+  strategy.value = config.global.session_default_strategy;
+  strategy.addEventListener('change', async () => {
+    try {
+      await api.setSessionDefaults(
+        strategy.value as SessionStrategy,
+        root.querySelector<HTMLInputElement>('#st-prefix')!.value.trim() || undefined,
+      );
+    } catch (err) {
+      toastError(err, '会话策略未保存');
+    }
+  });
+
+  const prefix = root.querySelector<HTMLInputElement>('#st-prefix')!;
+  prefix.value = config.global.session_prefix;
+  prefix.addEventListener('change', async () => {
+    try {
+      await api.setSessionDefaults(strategy.value as SessionStrategy, prefix.value.trim() || undefined);
+      toast('已保存会话前缀', { kind: 'ok', ttl: 2200 });
+    } catch (err) {
+      toastError(err, '前缀未保存');
+    }
+  });
+
+  const netHost = root.querySelector<HTMLElement>('#st-network')!;
+  const netSeg = segmented(
+    [
+      { value: 'system', label: '跟随系统' },
+      { value: 'direct', label: '直连' },
+      { value: 'custom', label: '自定义' },
+    ],
+    config.global.network_mode,
+    async (value) => {
+      setSegment(netSeg, value);
+      try {
+        await api.setNetworkMode(value as NetworkMode);
+        if (value === 'custom') {
+          toast('自定义代理地址暂未开放，当前等同直连', { kind: 'info', ttl: 5000 });
+        }
+      } catch (err) {
+        toastError(err, '网络模式未保存');
+      }
+    },
+    '网络模式',
+    'st-network',
+  );
+  netHost.replaceWith(netSeg);
+
+  const ua = root.querySelector<HTMLInputElement>('#st-ua')!;
+  ua.value = config.global.user_agent;
+  ua.addEventListener('change', async () => {
+    try {
+      await api.setUserAgent(ua.value.trim());
+      toast('已保存 User-Agent', { kind: 'ok', ttl: 2200 });
+    } catch (err) {
+      toastError(err, 'User-Agent 未保存');
+    }
+  });
+
+  /* ---- text fills ---- */
   setText(root, '#st-range', `${port.range[0]}–${port.range[1]}`);
   setText(root, '#st-last', port.last_success?.toString() ?? '—');
-
-  root.querySelector<HTMLButtonElement>('#st-autostart')!.classList.toggle('on', plistEnabled || autostartEnabled);
   setText(root, '#st-plist', plistPath);
+  setText(root, '#st-plist-exists', executableExists ? '可执行文件存在' : '可执行文件缺失');
+  setText(root, '#st-client-now', config.client_models_path || '自动探测中');
+  setText(root, '#st-token', `${config.token.slice(0, 18)}…`);
+  setText(root, '#st-path-config', appPaths.config);
+  setText(root, '#st-path-logs', appPaths.logs);
+  setText(root, '#st-path-backups', appPaths.backups);
 
-  root.querySelector<HTMLInputElement>('#st-client-path')!.value = cfg.client_models_path ?? '';
-  root.querySelector<HTMLButtonElement>('#st-auto-apply')!.classList.toggle('on', cfg.auto_apply_on_switch);
-  root.querySelector<HTMLButtonElement>('#st-auto-heal')!.classList.toggle('on', cfg.auto_heal);
-  setText(root, '#st-token', `${cfg.token.slice(0, 16)}…`);
+  /* ---- disclosure ---- */
+  const adv = root.querySelector<HTMLButtonElement>('#st-adv')!;
+  const advBody = root.querySelector<HTMLElement>('#st-adv-body')!;
+  adv.addEventListener('click', () => {
+    const open = adv.getAttribute('aria-expanded') !== 'true';
+    adv.setAttribute('aria-expanded', String(open));
+    advBody.classList.toggle('open', open);
+  });
 
-  root.querySelector<HTMLSelectElement>('#st-strategy')!.value = cfg.global.session_default_strategy;
-  root.querySelector<HTMLInputElement>('#st-prefix')!.value = cfg.global.session_prefix;
-  root.querySelector<HTMLSelectElement>('#st-network')!.value = cfg.global.network_mode;
-  root.querySelector<HTMLInputElement>('#st-ua')!.value = cfg.global.user_agent;
+  // Apply the stored motion preference immediately (after paint, no flash).
+  nextFrame(() => {
+    document.documentElement.classList.toggle('force-reduce', motionOn);
+  });
+}
 
-  setText(root, '#st-path-config', paths.config);
-  setText(root, '#st-path-logs', paths.logs);
-  setText(root, '#st-path-backups', paths.backups);
+async function savePort(mode: 'auto' | 'fixed', value: number | null): Promise<void> {
+  try {
+    await api.setPortConfig(mode, value);
+    ack('port');
+    window.dispatchEvent(new CustomEvent('sluice:status'));
+  } catch (err) {
+    toast(errorText(err), { kind: 'err', ttl: 7000 });
+  }
 }
 
 function setText(root: HTMLElement, selector: string, text: string): void {
   const el = root.querySelector<HTMLElement>(selector);
-  if (el) el.textContent = text;
+  if (!el) return;
+  el.textContent = text;
+  if (el.classList.contains('mono') || el.classList.contains('row-value')) el.title = text;
+}
+
+/* ------------------------------------------------------------------- wire */
+
+function wire(root: HTMLElement): void {
+  // 设置页没有保存按钮；⌘S 只是再确认一次已完成的状态。
+  const visible = () => root.classList.contains('active');
+  document.addEventListener('sluice:save', () => {
+    if (visible()) toast('设置已自动保存', { kind: 'ok', ttl: 1800 });
+  });
+  document.addEventListener('sluice:refresh', () => {
+    if (visible()) void boot(root);
+  });
 }
