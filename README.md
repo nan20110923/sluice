@@ -4,11 +4,11 @@
 
 首个目标是 OpenCode Go 网关的 `x-opencode-session` 要求，但核心不写死任何厂商逻辑。
 
-设计文档：[docs/design.md](docs/design.md) · 界面规范：[DESIGN.md](DESIGN.md)
+设计文档：[docs/design.md](docs/design.md) · 界面规范：[DESIGN.md](DESIGN.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
 
 ## 当前状态
 
-v0.1 功能已完成，macOS 桌面应用可运行。
+v0.2：在 v0.1 的代理与桌面壳之上加入应用内更新。
 
 | 已实现 |
 |---|
@@ -22,22 +22,51 @@ v0.1 功能已完成，macOS 桌面应用可运行。
 | LaunchAgent 自启（隐藏启动 + 崩溃拉起） |
 | 元数据日志、环形缓冲、文件轮转、JSONL 导出 |
 | 界面：原生质感控制面板、浅/深色、减弱动态效果、窄窗/宽屏自适应 |
+| 应用内更新：启动静默检查、设置页手动检查、下载安装、重启生效 |
+| 发布流水线：tag 触发 macOS arm64 构建，签名后发布 GitHub Release |
 
 | 未实现 |
 |---|
-| DMG 打包（`.app` 已可用） |
 | 自定义网络代理地址配置 |
 | 钥匙串存储密钥（当前明文 0600） |
 | Windows 构建 |
+| Apple 签名与公证（更新包另有 minisign 校验，见 [ADR 0001](docs/adr/0001-in-app-updates.md)） |
+
+## 安装与更新
+
+正式使用请把 `Sluice.app` 放到 `/Applications`——更新器原地替换的就是这个路径，LaunchAgent 也指向它。
+
+- **0.1.0 → 0.2.0**：0.1.0 没有更新器，需从 [Releases](https://github.com/nan20110923/sluice/releases) 手动下载安装一次。
+- **0.2.0 之后**：启动几秒后静默检查；设置页「关于与更新」显示版本、发布说明、下载进度，下载完成后由你按重启。
+- 更新包在安装前校验 minisign 签名；校验失败不会改动现有版本。
 
 ## 运行桌面应用
 
+正常渠道是从 Releases 下载安装。要在本机构建：
+
 ```sh
+npx vite build
 cargo build --release -p sluice-app
 open target/release/bundle/Sluice.app
 ```
 
+或走完整打包（`.app` + `.dmg` + 更新包）：
+
+```sh
+npx tauri build
+```
+
+> 本机 `tauri build` 已可用（曾因 `tauri_macros` 构建缓存损坏失败过，恢复方法见 [docs/testing.md](docs/testing.md)）。签名需要的私钥不在仓库里：本地构建更新包时设置 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 即可，否则只会缺 `.sig`。正式发布仍走 CI。
+
 手工验收步骤见 [docs/testing.md](docs/testing.md)。
+
+### 发版
+
+1. 改 `Cargo.toml` 的 `version`（唯一来源），并在 `CHANGELOG.md` 加同名 `## x.y.z` 小节。
+2. push `vx.y.z` tag。
+3. CI 校验 tag 与 crate 版本一致、抽取 CHANGELOG 小节作 Release 正文，构建 arm64 产物、签名并发布。
+
+签名私钥不在仓库里：CI 用 `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 两个 Secret，本机副本在 `~/.tauri/`。私钥或密码丢失将无法再向已安装用户推送更新。
 
 ### 界面约定
 

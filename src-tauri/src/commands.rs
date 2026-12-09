@@ -432,3 +432,47 @@ pub fn default_header_rule() -> HeaderRule {
 pub fn get_global_config(state: State<'_, AppState>) -> GlobalConfig {
     state.config().global
 }
+
+/* ------------------------------------------------------------------ update */
+
+#[tauri::command]
+pub fn get_update_status(
+    state: State<'_, AppState>,
+    update: State<'_, crate::update::UpdateManager>,
+) -> crate::update::UpdateStatus {
+    update.status(state.config().auto_update_check)
+}
+
+#[tauri::command]
+pub async fn check_for_update(
+    app: tauri::AppHandle,
+) -> crate::update::UpdateStatus {
+    crate::update::check(&app, true).await
+}
+
+#[tauri::command]
+pub async fn install_update(
+    app: tauri::AppHandle,
+) -> Result<crate::update::UpdateStatus, String> {
+    crate::update::install(&app).await
+}
+
+#[tauri::command]
+pub fn restart_for_update(app: tauri::AppHandle) {
+    crate::update::restart(&app);
+}
+
+#[tauri::command]
+pub fn set_auto_update_check(state: State<'_, AppState>, enabled: bool) -> CmdResult<()> {
+    let mut cfg = state.config();
+    cfg.auto_update_check = enabled;
+    state.update_config(cfg)
+}
+
+#[tauri::command]
+pub fn open_release_page(app: tauri::AppHandle) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url("https://github.com/nan20110923/sluice/releases", None::<&str>)
+        .map_err(|e| e.to_string())
+}

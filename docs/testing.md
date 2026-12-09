@@ -83,7 +83,7 @@ curl -s -N --noproxy '*' http://127.0.0.1:8800/v1/chat/completions \
 - 指向 `.app` 内的可执行文件，带 `--hidden`
 - `KeepAlive.SuccessfulExit=false`：崩溃会被拉起，菜单栏「退出」不会被拉起
 
-**注意**：这个 `.app` 在 `target/release/bundle/` 下。如果你移动它，下次启动会自动修复 plist 路径；但如果你删掉它，LaunchAgent 会指向不存在的路径。正式使用建议先复制到 `/Applications`。
+**注意**：这个 `.app` 在 `target/release/bundle/` 下。如果你移动它，下次启动会自动修复 plist 路径；但如果你删掉它，LaunchAgent 会指向不存在的路径。**正式使用请复制到 `/Applications/Sluice.app`**——更新器替换的正是当前运行的这个路径，放在构建目录里会被下一次构建覆盖。
 
 ## 8. 关窗与退出
 
@@ -97,6 +97,57 @@ curl -s -N --noproxy '*' http://127.0.0.1:8800/v1/chat/completions \
 
 文件在 `~/Library/Application Support/Sluice/logs/proxy.log`，2 MB 轮转保留 5 份。「导出 JSONL」按钮当前导出到固定路径（日志目录下的 `export.jsonl`）——没有弹文件选择框，这是已知简化。
 
+## 10. 应用内更新
+
+设置页底部「关于与更新」卡片。
+
+| 操作 | 预期 |
+|---|---|
+| 打开设置页 | 显示当前版本；状态为「检查更新」 |
+| 点「检查」 | 短暂「正在检查」，随后是「已是最新」或「发现 vX.Y.Z」 |
+| 发现新版本 | 展开发布说明；两个按钮：下载并安装 / 重启并完成 |
+| 点「下载并安装」 | 2px 进度线按百分比推进（未知总长时来回扫动）；完成后变为「已安装，等待重启」 |
+| 点「立即重启」 | 代理先停止，应用重启，版本号更新 |
+| 关掉「启动时检查更新」 | 重启后不再静默联网；手动检查仍可用 |
+| 断网时手动检查 | 显示「检查失败」+ 原因 + 「打开发布页」 |
+
+`debug` 构建（`cargo build` 出来的）显示「开发构建」，且**不联网**。要验收更新链路，装上打包产物。
+
+### 端到端演练（不动线上 Release）
+
+2026-12-09 已用下面这套流程做过一次完整验证：启动检查发现 0.2.1 → 下载 → 验签 → 原子替换 → `.app` 原地变成 0.2.1。几个必须注意的坑：
+
+```sh
+# 1) 打包。用 Python 的 tarfile 或 tauri-bundler，不要用 macOS 自带 tar：
+#    系统 tar 会写入 AppleDouble `._*` 顶层条目，而更新器会剥掉路径第一段，
+#    这些条目会让解包失败。归档必须只有一个根目录 `Sluice.app`。
+python3 - <<'PY'
+import tarfile
+with tarfile.open("Sluice.app.tar.gz", "w:gz", format=tarfile.GNU_FORMAT) as tar:
+    tar.add("Sluice.app", arcname="Sluice.app")
+PY
+
+# 2) 签名。让 signer 自己写 .sig 文件，不要用 shell 截取它的 stdout
+#    （stdout 里的 "Public signature" 不能直接当 .sig 用，长度会差 1 字节）。
+TAURI_SIGNING_PRIVATE_KEY_PATH=~/.tauri/sluice.key \
+TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat ~/.tauri/sluice.key.password)" \
+npx tauri signer sign --app-version 0.2.1 Sluice.app.tar.gz
+
+# 3) latest.json 的 signature 字段 = .sig 文件的原文（它本身已是 base64）。
+#    不要再 base64 编码一次。
+
+# 4) 用 TAURI_CONFIG 把端点指向本地 feed，不要改仓库配置：
+TAURI_CONFIG='{"identifier":"com.longpp.sluice.rehearsal","plugins":{"updater":{"endpoints":["http://127.0.0.1:8799/latest.json"],"dangerousInsecureTransportProtocol":true}}}' \
+  cargo build --release -p sluice-app
+```
+
+另外两个约束：
+
+- **演练副本不能放在 `/tmp`**：`/tmp` 是指向 `/private/tmp` 的符号链接，更新器拒绝 `current_exe()` 含符号链接的路径。放在 `$HOME/Applications/...` 这类真实路径下。
+- **用独立 identifier + 独立 `HOME` 启动**：单实例锁按 bundle identifier 命名 socket，换 identifier 才能与正在运行的真实实例共存；换 `HOME` 才不会读到真实配置。
+
+安装步骤最稳妥的验证方式不是点按钮，而是用一个无窗口的小 Tauri 程序调用真实插件：`updater_builder().executable_path(<可执行文件>)` 后 `check()` + `download_and_install()`。注意 `executable_path` 要传 `Sluice.app/Contents/MacOS/Sluice`，**不是** `.app` 目录——插件会自己往上推两级，传错会把 `.app` 的父目录换掉。
+
 ---
 
 ## 已验证（自动化）
@@ -105,19 +156,27 @@ curl -s -N --noproxy '*' http://127.0.0.1:8800/v1/chat/completions \
 |---|---|
 | Rust 单元测试 | 62 通过 |
 | 代理集成测试 | 12 通过（非流式 / SSE / 4xx / 5xx / 断流 / 断连 / 超大 body / 任意路径 / 鉴权 / Host 校验 / 会话稳定性 / 策略覆盖） |
-| 前端 UI 测试 | 44 通过（四页渲染、模型筛选、编辑回填、失焦校验、两步删除、Esc 收回、自动保存、快捷键） |
+| 前端 UI 测试 | 58 通过（四页渲染、模型筛选、编辑回填、失焦校验、两步删除、Esc 收回、自动保存、更新卡片状态机、快捷键） |
 | 差分测试 vs Node 参考实现 | 7/7 |
-| clippy | 0 warning |
 | 真实上游（`.app` 内代理） | 非流式 200、SSE 13 chunks、`/v1/models` 200、坏 token 401 |
 | 客户端合并 | 原有条目逐字节保留；旧代理条目未被触碰；重复 id 被检测并提示 |
 | 漂移自愈 | 删除托管条目后 5 秒内自动补回 |
 | 单实例 | 第二次 `open` 聚焦已有窗口，不新增进程 |
 | 菜单栏 | `LSUIElement=true`，无 Dock 图标，菜单栏有 Sluice |
+| 更新检查（真实应用 + 本地 feed） | 启动 5 秒后静默检查，日志 `stage=Available version=Some("0.2.1")`；`debug` 构建返回 `Dev` 且不联网 |
+| 更新签名 | 用与插件相同的解码路径校验归档，`signature VALID against configured pubkey` |
+| 更新安装（真实插件） | `download_and_install` 后 `.app` 原地从 0.2.0 变为 0.2.1，路径与 bundle 结构不变 |
+| CI 发版前校验 | tag 与 `Cargo.toml` 版本不一致时失败；`CHANGELOG.md` 缺同名小节时失败 |
 
 ## 已知未完成
 
-1. **`tauri build` 打包失败** — 本机 `tauri build` 在并行编译时出现 `phf_macros` / `MF` 损坏错误，但 `cargo build --release` 正常。当前 `.app` 是手工组装的（binary + Info.plist + icon + ad-hoc 签名）。需要排查是工具链还是磁盘问题。
-2. **没有 DMG** — 目前只有 `.app`。
-3. **导出日志不能选路径** — 固定写到日志目录。
-4. **设置页的「自定义网络代理」只有选项，没有输入框** — `custom` 模式尚未实现具体代理地址配置。
-5. **托盘菜单在外部状态变化时不刷新** — 从 GUI 或托盘自身触发的启停会重建菜单；但如果代理因其他原因状态变化（例如端口被抢占后失败），托盘标签可能滞后。
+1. **本机 `tauri build` 已恢复可用**（2026-12-09 核实）。曾经失败过：`tauri_macros` 以 `compression,custom-protocol` 特征编译出的 proc-macro dylib 是损坏的 Mach-O（`dlopen` 报 `mis-aligned LINKEDIT string pool` / `trie`），导致 `can't find crate for tauri_macros`。
+   - **性质**：非确定性一次性产物。同一个指纹目录里后来重新编译出的同特征库是好的；连续 5 次全新构建均正常；磁盘 SMART 健康、空间充足。
+   - **处理**：删掉损坏的 `target/release/deps/libtauri_macros-<hash>.dylib` 与其 `.fingerprint` 目录即可，不必清整个 `target/`。
+   - **若再次出现**：这是构建缓存被污染，不是配置或代码问题。`cargo clean -p tauri-macros` 后重试；仍失败再查磁盘与内存压力。
+   - 现在 `npx tauri build` 能完整产出 `.app`、`.dmg`、`.app.tar.gz` 与 `.sig`。
+2. **导出日志不能选路径** — 固定写到日志目录。
+3. **设置页的「自定义网络代理」只有选项，没有输入框** — `custom` 模式尚未实现具体代理地址配置。
+4. **托盘菜单在外部状态变化时不刷新** — 从 GUI 或托盘自身触发的启停会重建菜单；但如果代理因其他原因状态变化（例如端口被抢占后失败），托盘标签可能滞后。
+5. **更新只发 arm64** — `latest.json` 按平台键区分，日后加 Intel 只需多一个 CI job。
+6. **0.1.0 无法自我更新** — 该版本没有更新器；必须手动装一次 0.2.0。

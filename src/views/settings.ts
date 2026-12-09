@@ -1,4 +1,4 @@
-import { api, type AppConfig, type NetworkMode, type SessionStrategy } from '../api';
+import { api, type AppConfig, type NetworkMode, type SessionStrategy, type UpdateStatus } from '../api';
 import {
   applyTheme,
   errorText,
@@ -209,6 +209,48 @@ export function mount(root: HTMLElement): void {
       </div>
 
       <div class="section">
+        <span class="label">关于与更新</span>
+        <div class="card">
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">当前版本</div>
+              <div class="row-hint">更新包由 GitHub Releases 分发，并在安装前校验签名</div>
+            </div>
+            <span class="row-value strong" id="st-version">—</span>
+          </div>
+          <div class="row">
+            <div class="row-stack">
+              <div class="row-label">启动时检查更新</div>
+              <div class="row-hint">启动几秒后静默检查一次；失败不会打扰你</div>
+            </div>
+            <div id="st-update-auto"></div>
+          </div>
+          <div class="row" id="st-update-row">
+            <div class="row-stack">
+              <div class="row-label" id="st-update-title">检查更新</div>
+              <div class="row-hint" id="st-update-hint">手动检查会立即联网并明确报告结果</div>
+            </div>
+            <div class="inline-actions" id="st-update-actions">
+              <button class="btn ghost" id="st-update-check">${icon('restart')}<span>检查</span></button>
+            </div>
+          </div>
+          <div class="reveal" id="st-update-progress-wrap">
+            <div>
+              <div class="progress-row">
+                <div class="progress-track"><div class="progress-fill" id="st-update-fill"></div></div>
+                <span class="progress-label" id="st-update-pct"></span>
+              </div>
+            </div>
+          </div>
+          <div class="reveal" id="st-update-notes-wrap">
+            <div>
+              <div class="update-notes" id="st-update-notes"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
         <div class="card flush">
           <div style="padding: 0 18px;">
             <button class="disclosure-trigger" id="st-adv" aria-expanded="false" aria-controls="st-adv-body">
@@ -240,18 +282,28 @@ export function mount(root: HTMLElement): void {
 
   void boot(root);
   wire(root);
+  // The view is mounted once for the life of the window; the listener stays
+  // attached and only paints while this page is the active one.
+  if (!listeningForUpdates) {
+    listeningForUpdates = true;
+    attachUpdateListener(root);
+  }
 }
+
+let listeningForUpdates = false;
 
 /* -------------------------------------------------------------------- boot */
 
 async function boot(root: HTMLElement): Promise<void> {
   try {
-    const [config, autostart, appPaths] = await Promise.all([
+    const [config, autostart, appPaths, update] = await Promise.all([
       api.config(),
       api.autostartStatus(),
       api.appPaths(),
+      api.updateStatus(),
     ]);
     fill(root, config, autostart.enabled, autostart.plist_path, autostart.executable_exists, appPaths);
+    renderUpdate(root, update);
   } catch (err) {
     toastError(err, '设置未能加载');
   }
@@ -521,6 +573,158 @@ function fill(
   nextFrame(() => {
     document.documentElement.classList.toggle('force-reduce', motionOn);
   });
+}
+
+/* ------------------------------------------------------------------ update */
+
+/**
+ * The update card is a small state machine. Every stage names itself in words
+ * next to the dot; no stage is ever conveyed by colour alone.
+ */
+function renderUpdate(root: HTMLElement, status: UpdateStatus): void {
+  const version = root.querySelector<HTMLElement>('#st-version');
+  if (version) {
+    version.textContent = `v${status.current_version}`;
+    version.title = status.current_version;
+  }
+
+  const autoHost = root.querySelector<HTMLElement>('#st-update-auto');
+  if (autoHost && autoHost.tagName !== 'BUTTON') {
+    const sw = switchControl(status.auto_check, async (next) => {
+      await api.setAutoUpdateCheck(next);
+      return next;
+    });
+    sw.id = 'st-update-auto';
+    autoHost.replaceWith(sw);
+  }
+
+  const title = root.querySelector<HTMLElement>('#st-update-title');
+  const hint = root.querySelector<HTMLElement>('#st-update-hint');
+  const actions = root.querySelector<HTMLElement>('#st-update-actions');
+  const progressWrap = root.querySelector<HTMLElement>('#st-update-progress-wrap');
+  const fill = root.querySelector<HTMLElement>('#st-update-fill');
+  const pct = root.querySelector<HTMLElement>('#st-update-pct');
+  const notesWrap = root.querySelector<HTMLElement>('#st-update-notes-wrap');
+  const notes = root.querySelector<HTMLElement>('#st-update-notes');
+  if (!title || !hint || !actions || !progressWrap || !fill || !pct || !notesWrap || !notes) return;
+
+  progressWrap.classList.toggle('open', status.stage === 'downloading');
+  notesWrap.classList.toggle('open', status.stage === 'available' || status.stage === 'ready');
+  notes.textContent = status.notes?.trim() || '这一版没有附发布说明。';
+
+  const busy = status.stage === 'checking' || status.stage === 'downloading';
+  const button = (id: string, label: string, iconName: string, primary: boolean): string =>
+    `<button class="btn${primary ? ' primary' : ' ghost'}" id="${id}" ${busy ? 'disabled' : ''}>${icon(iconName)}<span>${label}</span></button>`;
+
+  switch (status.stage) {
+    case 'dev':
+      title.textContent = '开发构建';
+      hint.textContent = '调试构建不参与更新检查；打包后的应用才会联网';
+      actions.innerHTML = '';
+      break;
+
+    case 'checking':
+      title.textContent = '正在检查';
+      hint.textContent = '正在读取发布信息';
+      actions.innerHTML = button('st-update-check', '检查中', 'restart', false);
+      break;
+
+    case 'up_to_date':
+      title.textContent = '已是最新';
+      hint.textContent = `当前 v${status.current_version} 就是最新版本`;
+      actions.innerHTML = button('st-update-check', '再检查一次', 'restart', false);
+      break;
+
+    case 'available':
+      title.textContent = `发现 v${status.version ?? ''}`;
+      hint.textContent = '下载并安装后需要重启一次才会生效';
+      actions.innerHTML = `${button('st-update-restart', '重启并完成', 'play', true)}${button('st-update-install', '下载并安装', 'download', false)}`;
+      break;
+
+    case 'downloading':
+      title.textContent = '正在下载';
+      hint.textContent = '下载完成后会自动替换应用，不会中断代理设置';
+      actions.innerHTML = button('st-update-check', '下载中', 'download', false);
+      break;
+
+    case 'ready':
+      title.textContent = '已安装，等待重启';
+      hint.textContent = '重启后运行新版本；当前代理会在退出前正常停止';
+      actions.innerHTML = button('st-update-restart', '立即重启', 'restart', true);
+      break;
+
+    case 'failed':
+      title.textContent = '检查失败';
+      hint.textContent = status.error ?? '未知错误';
+      actions.innerHTML = `${button('st-update-check', '重试', 'restart', false)}${button('st-update-release', '打开发布页', 'info', false)}`;
+      break;
+
+    default:
+      title.textContent = '检查更新';
+      hint.textContent = '手动检查会立即联网并明确报告结果';
+      actions.innerHTML = button('st-update-check', '检查', 'restart', false);
+      break;
+  }
+
+  if (status.stage === 'downloading') {
+    const total = status.total;
+    if (total && total > 0) {
+      const ratio = Math.min(1, status.downloaded / total);
+      fill.style.width = `${(ratio * 100).toFixed(1)}%`;
+      pct.textContent = `${Math.round(ratio * 100)}%`;
+    } else {
+      // Unknown length: an indeterminate line, per the motion spec.
+      fill.style.width = '38%';
+      fill.classList.add('indeterminate');
+      pct.textContent = '下载中';
+    }
+    if (total && total > 0) fill.classList.remove('indeterminate');
+  } else {
+    fill.style.width = '0%';
+    fill.classList.remove('indeterminate');
+    pct.textContent = '';
+  }
+
+  bindUpdateActions(root);
+}
+
+function bindUpdateActions(root: HTMLElement): void {
+  const run = async (kind: 'check' | 'install' | 'restart' | 'release'): Promise<void> => {
+    try {
+      if (kind === 'check') {
+        renderUpdate(root, await api.checkForUpdate());
+      } else if (kind === 'install') {
+        renderUpdate(root, await api.installUpdate());
+      } else if (kind === 'restart') {
+        await api.restartForUpdate();
+      } else {
+        await api.openReleasePage();
+      }
+    } catch (err) {
+      toastError(err, '更新未完成');
+    }
+  };
+
+  root.querySelector('#st-update-check')?.addEventListener('click', () => void run('check'));
+  root.querySelector('#st-update-install')?.addEventListener('click', () => void run('install'));
+  root.querySelector('#st-update-restart')?.addEventListener('click', () => void run('restart'));
+  root.querySelector('#st-update-release')?.addEventListener('click', () => void run('release'));
+}
+
+/** Progress arrives from the Rust side while the download runs. */
+function attachUpdateListener(root: HTMLElement): void {
+  const bridge = (window as unknown as {
+    __TAURI__?: { event?: { listen?: (name: string, cb: (e: { payload: unknown }) => void) => Promise<() => void> } };
+  }).__TAURI__;
+  if (!bridge?.event?.listen) return;
+
+  void bridge.event
+    .listen('update-status', (event) => {
+      if (root.classList.contains('active')) renderUpdate(root, event.payload as UpdateStatus);
+    })
+    .catch(() => {
+      /* the bridge may vanish during a reload */
+    });
 }
 
 async function savePort(mode: 'auto' | 'fixed', value: number | null): Promise<void> {

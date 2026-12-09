@@ -4,6 +4,7 @@ mod autostart;
 mod commands;
 mod state;
 mod tray;
+mod update;
 mod watcher;
 
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
@@ -62,6 +63,9 @@ fn main() {
                 let _ = window.set_focus();
             }
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_opener::init())
+        .manage(update::UpdateManager::new(env!("CARGO_PKG_VERSION").to_string()))
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
@@ -96,6 +100,12 @@ fn main() {
             commands::get_app_paths,
             commands::default_header_rule,
             commands::get_global_config,
+            commands::get_update_status,
+            commands::check_for_update,
+            commands::install_update,
+            commands::restart_for_update,
+            commands::set_auto_update_check,
+            commands::open_release_page,
         ])
         .setup(move |app| {
             // No Dock icon, but windows can still be shown (design Q15).
@@ -140,6 +150,9 @@ fn main() {
                     let _ = window.set_focus();
                 }
             }
+
+            // Ask the release feed once, quietly, after the app has settled.
+            update::spawn_startup_check(app.handle().clone());
 
             Ok(())
         })

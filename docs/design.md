@@ -165,9 +165,9 @@ POST https://opencode.ai/inference/go/v1/chat/completions
 
 | 版本 | 内容 |
 |---|---|
-| v0.2 | 系统钥匙串存储密钥、请求详情面板（默认脱敏）、Windows 构建、Windows 托盘/注册表自启 |
-| v0.3 | 通用预设编辑器（任意服务 + 任意头规则）、用量统计、自动更新 |
-| v0.4 | 签名与公证、公开分发、托盘状态增强 |
+| v0.2（已完成） | **应用内更新（GitHub Releases + minisign）**、多上游、模型同步、日志、自启 |
+| v0.3 | 系统钥匙串存储密钥、请求详情面板（默认脱敏）、Windows 构建、Windows 托盘/注册表自启 |
+| v0.4 | 通用预设编辑器（任意服务 + 任意头规则）、用量统计、签名与公证、公开分发 |
 
 ---
 
@@ -652,14 +652,23 @@ LaunchAgent 机制本身不要求代码签名（Apple 只要求属主正确、�
 
 | 平台 | 命令 | 产物 |
 |---|---|---|
-| macOS | `cargo tauri build` | `.app` + `.dmg` |
-| Windows（v0.2） | `cargo tauri build` | `.msi` + `.exe` |
+| macOS（CI） | tag `v*` 触发 `.github/workflows/release.yml` | `.app` + `.dmg` + `.app.tar.gz` + `.sig` + `latest.json` |
+| macOS（本机） | `cargo tauri build` | `.app` + `.dmg` + `.app.tar.gz` + `.sig` |
+| Windows（v0.3） | `cargo tauri build` | `.msi` + `.exe` |
 
-v0.1 定位自用 + 小范围内部分发：
+v0.2 定位自用 + 小范围内部分发：
 
-- 未签名分发，附首次打开说明（右键「打开」）。
-- 不集成自动更新。
-- 签名、公证、EV 证书推迟到公开发布阶段。
+- 未做 Apple 签名与公证；ad-hoc 签名，首次手动安装仍需右键「打开」。
+- **应用内更新已集成**：GitHub Releases 作更新源，更新包用 minisign 校验后原地替换 `.app`。
+- 密钥、公证、EV 证书推迟到公开发布阶段；届时更新链路不变，只换信任层（见 `docs/adr/0001-in-app-updates.md`）。
+
+**更新链路（v0.2）**
+
+- 单一版本来源：只有 workspace `Cargo.toml` 的 `version` 有效，`tauri.conf.json` 不写 `version`（Tauri 与 tauri-action 都会回退到 crate 版本）。
+- 发版流程：改 `Cargo.toml` 版本 → 在 `CHANGELOG.md` 补同名小节 → push `v*` tag。CI 校验 tag 与 crate 版本一致，并把该小节原样写进 Release 正文；`latest.json` 的 `notes` 取自同一处。
+- 签名私钥存 GitHub Secrets（`TAURI_SIGNING_PRIVATE_KEY` / `_PASSWORD`），本机另有 `~/.tauri/sluice.key` 与密码副本。**私钥或密码丢失 = 已安装用户必须再手动装一次。**
+- 运行时行为：启动 5 秒后静默检查一次（失败只写日志）；设置页可手动检查、下载、安装、重启。`debug` 构建不联网。
+- 安装位置决定更新能否原地完成：正式使用应放在 `/Applications/Sluice.app`，LaunchAgent 也指向同一路径。
 
 **构建细节（已核实）**
 
