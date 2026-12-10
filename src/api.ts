@@ -9,6 +9,30 @@ export interface StatusSnapshot {
   models_json_path: string;
   managed_count: number;
   autostart: boolean;
+  version: string;
+}
+
+export type UpdateStage =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'available'
+  | 'downloading'
+  | 'ready'
+  | 'failed'
+  | 'dev';
+
+export interface UpdateStatus {
+  stage: UpdateStage;
+  current_version: string;
+  version: string | null;
+  notes: string | null;
+  date: string | null;
+  downloaded: number;
+  total: number | null;
+  error: string | null;
+  auto_check: boolean;
+  supported: boolean;
 }
 
 export interface HeaderRule {
@@ -156,4 +180,11 @@ export const api = {
   setUserAgent: (value: string) => invoke<void>('set_user_agent', { value }),
 
   appPaths: () => invoke<{ config: string; logs: string; backups: string }>('get_app_paths'),
+
+  updateStatus: () => invoke<UpdateStatus>('get_update_status'),
+  checkForUpdate: () => invoke<UpdateStatus>('check_for_update'),
+  installUpdate: () => invoke<UpdateStatus>('install_update'),
+  restartForUpdate: () => invoke<void>('restart_for_update'),
+  setAutoUpdateCheck: (enabled: boolean) => invoke<void>('set_auto_update_check', { enabled }),
+  openReleasePage: () => invoke<void>('open_release_page'),
 };

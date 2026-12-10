@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::client_sync::ManagedModel;
+use crate::client_sync::{ManagedModel, MANAGED_VENDOR};
 
 /// Error from discovery, kept separate from proxy errors so the UI can explain
 /// auth vs network vs shape problems.
@@ -50,10 +50,17 @@ pub struct DiscoveredModel {
 
 impl DiscoveredModel {
     /// Convert to a `models.json` entry.
+    ///
+    /// `name` is the vendor, not the upstream's display name. The client renders
+    /// a custom model as `name:id` whenever the two differ, and its Settings list
+    /// shows `name` alone — so writing `Sluice` here yields `Sluice:<id>` in the
+    /// picker and a readable `Sluice` in Settings, while the upstream's original
+    /// name (e.g. `DeepSeek V4.1 Flash 1017`) would produce a much longer label.
+    /// The `id` carries the model identity and is what the proxy forwards.
     pub fn to_managed(&self, url: &str, token: &str) -> ManagedModel {
         ManagedModel {
             id: self.id.clone(),
-            name: self.name.clone(),
+            name: MANAGED_VENDOR.to_string(),
             url: url.to_string(),
             token: token.to_string(),
             max_input_tokens: self.context_limit,
@@ -303,5 +310,16 @@ mod tests {
         assert_eq!(m.max_output_tokens, Some(384_000));
         assert!(m.supports_tool_call);
         assert_eq!(m.reasoning_efforts.len(), 3);
+    }
+
+    #[test]
+    fn to_managed_names_the_vendor_not_the_upstream_display_name() {
+        // The client renders a custom model as `name:id` when they differ, so a
+        // vendor `name` yields a short `Sluice:<id>` label; the upstream's own
+        // name would drag in extra words like "1017".
+        let models = parse_models(SAMPLE).unwrap();
+        let m = models[0].to_managed("http://127.0.0.1:8800/v1/chat/completions", "sk-sluice-x");
+        assert_eq!(m.name, MANAGED_VENDOR);
+        assert_eq!(m.id, models[0].id);
     }
 }

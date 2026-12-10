@@ -37,6 +37,7 @@ const status = {
   models_json_path: '/Users/test/.workbuddy/models.json',
   managed_count: 3,
   autostart: false,
+  version: '0.2.0',
 };
 
 const profile = {
@@ -51,6 +52,19 @@ const profile = {
   user_agent: null,
   network_mode: null,
   selected_models: ['deepseek-v4.1-flash'],
+};
+
+const updateStatus = {
+  stage: 'idle',
+  current_version: '0.2.0',
+  version: null,
+  notes: null,
+  date: null,
+  downloaded: 0,
+  total: null,
+  error: null,
+  auto_check: true,
+  supported: true,
 };
 
 const responses = {
@@ -69,6 +83,7 @@ const responses = {
     client_models_path: null,
     auto_apply_on_switch: true,
     auto_heal: true,
+    auto_update_check: true,
     autostart: false,
   },
   list_profiles: [profile, { ...profile, id: 'other', name: 'Other Upstream' }],
@@ -142,6 +157,12 @@ const responses = {
   save_profile: { ...profile, id: 'opencode-go' },
   delete_profile: null,
   set_active_profile: status,
+  get_update_status: updateStatus,
+  check_for_update: { ...updateStatus, stage: 'available', version: '0.2.1' },
+  install_update: { ...updateStatus, stage: 'ready', version: '0.2.1' },
+  restart_for_update: null,
+  set_auto_update_check: null,
+  open_release_page: null,
   sync_client_models: {
     added: 1,
     updated: 0,
@@ -438,6 +459,57 @@ async function main() {
   adv.click();
   await wait(40);
   check('disclosure expands', setRoot.querySelector('#st-adv-body')?.classList.contains('open'));
+
+  /* ------------------------------------------------------------ update */
+
+  check(
+    'running version shown in settings',
+    (setRoot.querySelector('#st-version')?.textContent ?? '').includes('0.2.0'),
+  );
+  check(
+    'update card starts in idle state',
+    (setRoot.querySelector('#st-update-title')?.textContent ?? '').includes('检查更新'),
+  );
+
+  const checkBtn = setRoot.querySelector('#st-update-check');
+  check('manual check button present', checkBtn !== null);
+  checkBtn.click();
+  await wait(160);
+  check(
+    'check invokes the command',
+    calls.some((c) => c.cmd === 'check_for_update'),
+  );
+  check(
+    'available state offers install and restart',
+    (setRoot.querySelector('#st-update-title')?.textContent ?? '').includes('v0.2.1') &&
+      setRoot.querySelector('#st-update-install') !== null &&
+      setRoot.querySelector('#st-update-restart') !== null,
+  );
+  check(
+    'release notes are revealed when available',
+    setRoot.querySelector('#st-update-notes-wrap')?.classList.contains('open'),
+  );
+
+  // Installing moves to "ready"; restart is the only remaining action.
+  setRoot.querySelector('#st-update-install').click();
+  await wait(160);
+  check('install invokes the command', calls.some((c) => c.cmd === 'install_update'));
+  check(
+    'ready state asks for a restart',
+    (setRoot.querySelector('#st-update-title')?.textContent ?? '').includes('等待重启') &&
+      setRoot.querySelector('#st-update-restart') !== null,
+  );
+  setRoot.querySelector('#st-update-restart').click();
+  await wait(80);
+  check('restart invokes the command', calls.some((c) => c.cmd === 'restart_for_update'));
+
+  const autoUpdate = setRoot.querySelector('#st-update-auto');
+  autoUpdate.click();
+  await wait(120);
+  check(
+    'auto check toggle saves on press',
+    calls.some((c) => c.cmd === 'set_auto_update_check' && c.args.enabled === false),
+  );
 
   /* ------------------------------------------------------------ shell */
 

@@ -26,6 +26,9 @@ pub struct AppConfig {
     /// Heal managed entries when they disappear or drift.
     #[serde(default = "default_true")]
     pub auto_heal: bool,
+    /// Ask the release feed for a newer version shortly after launch.
+    #[serde(default = "default_true")]
+    pub auto_update_check: bool,
     #[serde(default)]
     pub autostart: bool,
 }
@@ -42,6 +45,7 @@ impl Default for AppConfig {
             client_models_path: None,
             auto_apply_on_switch: true,
             auto_heal: true,
+            auto_update_check: true,
             autostart: false,
         }
     }
@@ -114,6 +118,8 @@ pub struct StatusSnapshot {
     pub models_json_path: String,
     pub managed_count: usize,
     pub autostart: bool,
+    /// Running build's version, so the window and the tray never disagree.
+    pub version: String,
 }
 
 impl AppState {
@@ -185,6 +191,7 @@ impl AppState {
             models_json_path: cfg.client_path().display().to_string(),
             managed_count: managed,
             autostart: cfg.autostart,
+            version: env!("CARGO_PKG_VERSION").to_string(),
         }
     }
 
