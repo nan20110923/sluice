@@ -3,7 +3,7 @@ import * as overview from './views/overview';
 import * as upstreams from './views/upstreams';
 import * as logs from './views/logs';
 import * as settings from './views/settings';
-import { toast, toastError, watchSystemTheme } from './ui';
+import { toast, watchSystemTheme } from './ui';
 
 type ViewName = 'overview' | 'upstreams' | 'logs' | 'settings';
 
@@ -13,7 +13,6 @@ const VIEWS: { name: ViewName; label: string; hint: string }[] = [
   { name: 'logs', label: '日志', hint: '请求元数据流' },
   { name: 'settings', label: '设置', hint: '端口、自启与默认值' },
 ];
-
 let current: ViewName = 'overview';
 const mounted = new Set<ViewName>();
 
@@ -66,12 +65,10 @@ function paintPower(status: StatusSnapshot): void {
   const dot = document.getElementById('power-dot');
   const state = document.getElementById('power-state');
   const addr = document.getElementById('power-addr');
-  const power = document.getElementById('power');
 
   dot?.classList.toggle('on', status.running);
   if (state) state.textContent = status.running ? '运行中' : '已停止';
   if (addr) addr.textContent = status.running && status.port ? `127.0.0.1:${status.port}` : '未监听';
-  power?.setAttribute('aria-label', status.running ? '代理运行中，点击停止' : '代理已停止，点击启动');
 }
 
 async function refreshStatus(): Promise<void> {
@@ -84,49 +81,25 @@ async function refreshStatus(): Promise<void> {
   }
 }
 
-async function togglePower(btn?: HTMLButtonElement): Promise<void> {
-  if (btn) btn.disabled = true;
-  try {
-    const status = await api.status();
-    const next = status.running ? await api.stopProxy() : await api.startProxy();
-    paintPower(next);
-    if (current === 'overview') overview.apply(next);
-    toast(next.running ? `已启动 · 127.0.0.1:${next.port}` : '已停止', {
-      kind: 'ok',
-      ttl: 3200,
-    });
-    window.dispatchEvent(new CustomEvent('sluice:status'));
-  } catch (err) {
-    toastError(err, '代理状态未改变');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
 /* ------------------------------------------------------------------ events */
 
 for (const btn of document.querySelectorAll<HTMLElement>('.nav-item')) {
   btn.addEventListener('click', () => show(btn.dataset.view as ViewName));
 }
 
-document.getElementById('power')?.addEventListener('click', () => void togglePower());
-
 window.addEventListener('sluice:status', () => void refreshStatus());
 
 // The tray can change state behind the window's back.
 window.addEventListener('focus', () => void refreshStatus());
 
-// Tauri drag region: double-clicking the rail drag strip zooms, like a title bar.
-document.querySelector('.rail-drag')?.addEventListener('dblclick', () => {
-  const w = window as unknown as { __TAURI__?: { window?: { getCurrentWindow?: () => { toggleMaximize: () => void } } } };
-  w.__TAURI__?.window?.getCurrentWindow?.().toggleMaximize();
-});
+// Double-clicking a drag region zooms: Tauri's own drag script handles this via
+// `internal_toggle_maximize`, so there is deliberately no custom dblclick
+// handler here — adding one would toggle twice and cancel itself out.
 
 /* --------------------------------------------------------------- shortcuts */
 
 const SHORTCUTS: { keys: string; label: string }[] = [
   { keys: '⌘ 1 — 4', label: '切换 概览 / 上游 / 日志 / 设置' },
-  { keys: '⌘ S', label: '保存当前编辑器' },
   { keys: '⌘ R', label: '刷新当前页面数据' },
   { keys: '⌘ K', label: '聚焦搜索 / 过滤器' },
   { keys: '/', label: '聚焦搜索（输入框外）' },
@@ -237,7 +210,7 @@ document.addEventListener('keydown', (event) => {
 
 /* -------------------------------------------------------------------- boot */
 
-document.addEventListener('DOMContentLoaded', () => {
+function boot(): void {
   mountShortcuts();
   watchSystemTheme();
   show('overview');
@@ -250,6 +223,13 @@ document.addEventListener('DOMContentLoaded', () => {
       ttl: 9000,
     });
   }
-});
+}
 
-export { refreshStatus, togglePower };
+// The bundle is a module: it may run before or after parsing finishes.
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', boot, { once: true });
+} else {
+  boot();
+}
+
+export { refreshStatus };

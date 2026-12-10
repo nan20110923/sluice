@@ -224,8 +224,8 @@ async function main() {
     'hero readout shows live port',
     (doc.getElementById('ov-portnum')?.textContent ?? '').includes('8800'),
   );
-  const pill = doc.getElementById('ov-pill')?.textContent ?? '';
-  check('state pill says running', pill.includes('运行中'), pill.trim());
+  const stateText = doc.getElementById('ov-state-text')?.textContent ?? '';
+  check('hero state says running', stateText.includes('运行中'), stateText.trim());
   check(
     'drift banner appears',
     (doc.getElementById('ov-banner')?.textContent ?? '').includes('重复模型'),
@@ -260,7 +260,19 @@ async function main() {
     'selected model pre-checked',
     upRoot.querySelector('[data-model="deepseek-v4.1-flash"]')?.getAttribute('aria-checked') === 'true',
   );
-  check('editor shows stored key', upRoot.querySelector('#f-key')?.value === 'oc_sk_secret');
+
+  // The page is a list first: landing here must not greet you with a form.
+  check('no editor open on arrival', upRoot.querySelector('#f-name') === null);
+  check(
+    'each profile is a collapsed row',
+    upRoot.querySelectorAll('[data-item]').length === 2,
+    `got ${upRoot.querySelectorAll('[data-item]').length}`,
+  );
+
+  // Opening a row reveals its editor.
+  upRoot.querySelector('[data-select="opencode-go"]').click();
+  await wait(140);
+  check('picking a row opens its editor', upRoot.querySelector('#f-key')?.value === 'oc_sk_secret');
   check(
     'fixed-session field hidden for inherited strategy',
     !upRoot.querySelector('#f-fixed-wrap')?.classList.contains('open'),
@@ -335,6 +347,19 @@ async function main() {
     'discarding opens the chosen profile',
     (upRoot.querySelector('#f-name')?.value ?? '') === 'Other Upstream',
   );
+
+  // Creating a profile opens an inline draft row inside the same list.
+  upRoot.querySelector('#up-new').click();
+  await wait(120);
+  const draftRow = upRoot.querySelector('[data-item=""]');
+  check('new draft row appears in the list', draftRow !== null);
+  check(
+    'draft row exposes the editor fields',
+    upRoot.querySelector('[data-editor=""] #f-name') !== null,
+  );
+  draftRow?.querySelector('[data-select]')?.click();
+  await wait(80);
+  check('clicking the draft row keeps the editor open', upRoot.querySelector('[data-editor=""] #f-name') !== null);
 
   // Delete must arm first, never fire on one press.
   const before = calls.filter((c) => c.cmd === 'delete_profile').length;
@@ -420,8 +445,8 @@ async function main() {
   );
   check('client path field present', setRoot.querySelector('#st-client-path') !== null);
   check(
-    'app paths shown',
-    (setRoot.querySelector('#st-path-config')?.textContent ?? '').includes('config.json'),
+    'advanced disclosure starts collapsed',
+    setRoot.querySelector('#st-adv-body')?.classList.contains('open') !== true,
   );
 
   // Changing a setting saves immediately — there is no Save button.
@@ -454,11 +479,15 @@ async function main() {
     calls.filter((c) => c.cmd === 'regenerate_token').length === beforeRegen,
   );
 
-  // Advanced disclosure expands.
+  // Advanced disclosure expands on demand, and paths live inside it.
   const adv = setRoot.querySelector('#st-adv');
   adv.click();
   await wait(40);
   check('disclosure expands', setRoot.querySelector('#st-adv-body')?.classList.contains('open'));
+  check(
+    'app paths shown once expanded',
+    (setRoot.querySelector('#st-path-config')?.textContent ?? '').includes('config.json'),
+  );
 
   /* ------------------------------------------------------------ update */
 
@@ -467,8 +496,10 @@ async function main() {
     (setRoot.querySelector('#st-version')?.textContent ?? '').includes('0.2.0'),
   );
   check(
-    'update card starts in idle state',
-    (setRoot.querySelector('#st-update-title')?.textContent ?? '').includes('检查更新'),
+    'update row starts idle: version shown, only a check action',
+    (setRoot.querySelector('#st-version')?.textContent ?? '').includes('0.2.0') &&
+      setRoot.querySelector('#st-update-check') !== null &&
+      setRoot.querySelector('#st-update-install') === null,
   );
 
   const checkBtn = setRoot.querySelector('#st-update-check');

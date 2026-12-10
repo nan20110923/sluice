@@ -18,13 +18,12 @@ const MENU_PROFILE_PREFIX: &str = "profile:";
 pub fn install(app: &AppHandle) -> tauri::Result<TrayIcon> {
     let menu = build_menu(app)?;
 
-    let icon = app
-        .default_window_icon()
-        .cloned()
-        .ok_or_else(|| tauri::Error::AssetNotFound("icon".into()))?;
+    // A monochrome template mark: macOS tints it for light and dark menu bars.
+    // The full-colour app icon is unreadable at 18pt.
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/trayTemplate@2x.png"))?;
 
     TrayIconBuilder::with_id("main-tray")
-        .icon(icon)
+        .icon_templated(icon)
         .tooltip("Sluice")
         .menu(&menu)
         .show_menu_on_left_click(true)

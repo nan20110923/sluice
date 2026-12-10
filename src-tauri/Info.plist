@@ -2,7 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- Not an agent app: LSUIElement would keep it out of the Dock and, more
+       importantly, prevent it from ever becoming the active app, which breaks
+       background window dragging. -->
   <key>LSUIElement</key>
-  <true/>
+  <false/>
 </dict>
 </plist>

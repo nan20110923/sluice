@@ -6,6 +6,36 @@ is what the in-app update card shows — so keep entries user-facing.
 
 ## Unreleased
 
+The window is now a small, quiet utility instead of a dense dashboard: one job per
+screen, a new mark, and everything you configure once tucked behind a single `高级`
+disclosure. Settings went from roughly twenty always-visible rows to eight, plus one
+collapsed group.
+
+- **New mark** — a gate with one stream splitting into two, replacing the old
+  fence-in-a-box. The menu bar gets a proper monochrome template icon, so it adapts to
+  light and dark menu bars instead of showing an unreadable colour tile.
+- **Overview** answers one question: is it running, and where. One hero card, one facts
+  card, recent requests. The duplicated power button in the sidebar is gone — there is
+  exactly one place to start or stop the proxy.
+- **Settings** keeps appearance, launch, port, client sync and updates visible; session
+  strategy, headers, network mode, User-Agent, token and storage paths moved behind
+  `高级`.
+- **Upstreams** became an accordion: the active upstream opens in place, models collapse
+  into a single row until you need them, and a new upstream is created as a draft row
+  inside the list rather than a separate editor panel.
+- **Light and dark** were retuned together, and every text colour is now verified at
+  4.5:1 or better against the surface it sits on.
+- **The whole page header is the title bar.** Each page's header is a 72px, sticky,
+  full-width drag region, so grabbing anywhere along the top — including the title
+  text and the empty space around it — moves the window. It used to be a 14px strip
+  that was nearly impossible to hit, and before that only the 204px sidebar dragged.
+  Double-clicking it zooms, like a native title bar.
+  (`data-tauri-drag-region` needs explicit `core:window:allow-start-dragging` and
+  `core:window:allow-internal-toggle-maximize` capabilities; `core:default` grants
+  neither, so the attribute silently did nothing.)
+- **Cards no longer touch.** The "first group" spacing rule matched the first `<section>`
+  rather than the first block, so the hero and the upstream card ended up flush.
+
 ## 0.2.0
 
 Sluice can now update itself. There is nothing to configure: a few seconds

@@ -20,27 +20,25 @@ let segEl: HTMLElement | null = null;
 
 export function mount(root: HTMLElement): void {
   root.innerHTML = `
-    <div class="page">
-      <header class="page-head">
-        <div>
-          <h1>日志</h1>
-          <div class="page-sub">仅元数据 · 不含请求体、请求头或密钥</div>
-        </div>
-        <div class="page-actions">
+    <div class="page wide">
+      <header class="page-head" data-tauri-drag-region="deep">
+        <h1 class="page-title">日志</h1>
+        <div class="page-sub">仅元数据 · 不含请求体、请求头或密钥</div>
+        <div class="page-actions" data-tauri-drag-region="false">
           <div id="lg-mode"></div>
           <button class="icon-btn" id="lg-export" title="导出 JSONL" aria-label="导出 JSONL">${icon('download')}</button>
         </div>
       </header>
 
-      <div class="section" style="margin-top:16px;">
-        <div class="card flush">
+      <section class="group first">
+        <div class="card">
           <div class="model-toolbar">
             <div class="search" style="max-width:320px;">
               ${icon('search')}
               <input class="field" id="lg-filter" data-search placeholder="过滤路径、方法或状态" autocomplete="off" spellcheck="false" />
             </div>
             <span class="hint" id="lg-count" style="margin-left:auto;">—</span>
-            <button class="btn ghost" id="lg-clear">${icon('trash')}<span>清空</span></button>
+            <button class="btn plain subtle" id="lg-clear">${icon('trash')}<span>清空</span></button>
           </div>
 
           <div class="log-wrap" id="lg-wrap">
@@ -58,10 +56,10 @@ export function mount(root: HTMLElement): void {
             </div>
           </div>
         </div>
-        <div class="hint" style="margin-top:10px; padding-left:2px;">
+        <p class="hint" style="margin:9px 3px 0;">
           环形缓冲保留最近 500 条 · 文件日志 2 MB 轮转保留 5 份
-        </div>
-      </div>
+        </p>
+      </section>
     </div>
   `;
 

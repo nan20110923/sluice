@@ -56,6 +56,20 @@ open target/release/bundle/Sluice.app
 npx tauri build
 ```
 
+### 安装到 /Applications
+
+```sh
+npm run install:app          # 打包 + 安装
+# 或安装已有产物 / DMG 里的 app：
+./scripts/install.sh /Volumes/Sluice/Sluice.app
+```
+
+安装前会**自动退出正在运行的 Sluice**（先正常退出，必要时强制结束），备份上一版到
+`~/Library/Application Support/Sluice/previous.app`，再原子替换并校验签名。
+
+> 不要用 `cp -R` 覆盖正在运行的 `.app`：macOS 上它会“成功”但让新包持有旧进程的陈旧页，
+> 表现为装了却打不开。需要手工处理时先退出进程，或用上面的脚本。
+
 > 本机 `tauri build` 已可用（曾因 `tauri_macros` 构建缓存损坏失败过，恢复方法见 [docs/testing.md](docs/testing.md)）。签名需要的私钥不在仓库里：本地构建更新包时设置 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 即可，否则只会缺 `.sig`。正式发布仍走 CI。
 
 手工验收步骤见 [docs/testing.md](docs/testing.md)。
@@ -72,6 +86,7 @@ npx tauri build
 
 - **改动即生效**：设置页没有「保存」按钮，开关与选项按下就写入，并在原处回一个「已保存」。
 - **破坏性操作两次**：删除上游、清空日志、重新生成令牌都是「按下先上膛并说明后果，再按才执行」，4 秒自动收回，`Esc` 取消。
+- **一屏一件事**：设置页只留外观、启动、端口、客户端同步与更新；会话策略、请求头、网络、令牌与路径都收在「高级」里，点开才出现。
 - **快捷键**：`⌘1–4` 切换页面、`⌘S` 保存编辑器、`⌘R` 刷新、`⌘K` / `/` 聚焦过滤、`⌘/` 快捷键表、`Esc` 关闭或取消。
 - **动效**：全站一套时长（90 / 160 / 220 ms）与曲线，跟随系统「减弱动态效果」，可在设置页单独覆盖。
 

@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "app": "tauri build",
+    "install:app": "tauri build && bash scripts/install.sh",
+    "test:ui": "vite build && node tests/ui/render.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",

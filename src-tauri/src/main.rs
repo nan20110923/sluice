@@ -108,9 +108,14 @@ fn main() {
             commands::open_release_page,
         ])
         .setup(move |app| {
-            // No Dock icon, but windows can still be shown (design Q15).
+            // A Regular app, not an Accessory one: an accessory process cannot
+            // become the active app, and macOS only lets an active app's
+            // windows be moved by dragging their background. With Accessory the
+            // window could not be dragged at all, no matter where the drag
+            // region sat. The tray is still there; the Dock icon is the price of
+            // a window that behaves like a real window.
             #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            app.set_activation_policy(tauri::ActivationPolicy::Regular);
 
             tray::install(app.handle())?;
 
@@ -166,12 +171,23 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("failed to build Sluice");
 
-    app.run(|app_handle, event| {
-        if let RunEvent::ExitRequested { .. } = event {
+    app.run(|app_handle, event| match event {
+        RunEvent::ExitRequested { .. } => {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 let _ = state.stop();
             }
         }
+        // With a Dock icon, clicking it must bring the hidden window back.
+        // Closing the window only hides it (see on_window_event above), so
+        // without this the Dock icon would look broken.
+        RunEvent::Reopen { .. } => {
+            if let Some(window) = app_handle.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }
+        _ => {}
     });
 }
 
