@@ -26,6 +26,14 @@ A `models.json` row Sluice owns and may rewrite. Ownership is decided by
 `vendor: Sluice` plus a loopback URL; every other row is untouchable.
 _Avoid_: Injected model, synced model
 
+**Entry name**:
+The `name` field of a managed entry. It carries the vendor (`Sluice`), not the
+upstream's display name: the client labels a custom model `name:id` when the two
+differ and shows `name` alone in its Settings list, so the vendor name keeps
+both places short and identifiable. The `id` holds model identity and is what
+the proxy forwards upstream.
+_Avoid_: Model title, display name (those are upstream facts, not this field)
+
 **Update archive**:
 The signed `.app.tar.gz` the updater downloads and installs in place. It is a
 distribution artifact, not a user-facing download.
