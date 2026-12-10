@@ -6,6 +6,27 @@ is what the in-app update card shows — so keep entries user-facing.
 
 ## Unreleased
 
+Colour now carries meaning consistently: the same red means the same thing wherever it
+appears, and states that used to be plain grey text say themselves in a second channel.
+
+- **`停止` is red.** The hero's one button was always accent teal, so "start" and "stop"
+  looked identical. While the proxy runs it is a filled red button; while stopped it is
+  the teal `启动`. Same geometry, so the pair reads as one switch.
+- **Armed destructive actions are solid red.** `确认删除` and `确认重新生成` used a 14%
+  red tint that was easy to miss — and a `:hover` rule outranked it, so the red faded
+  under the cursor that had just armed it. Both are now filled, with dark text in dark
+  mode and white text in light mode.
+- **Log status codes are coloured at all.** `.log-table td`'s own colour silently beat
+  the status classes, so every status code had been grey. 2xx is green, 4xx amber, 5xx
+  red, and 3xx is neutral rather than counting as success.
+- **The update row has a tone dot.** Failed, available and up-to-date stages were told
+  apart by wording only; each now also carries a red/amber/green dot. The words still
+  say it — colour is never the only channel.
+- **The token-regeneration caution is amber, not teal.** It warns about a consequence,
+  so it should not borrow the accent that means "this is the action".
+- **Light-mode semantic text clears 4.5:1 on its own chip tints.** `warn` moved from
+  `#9A5B00` to `#8A5200`; chips were where the old value quietly fell short.
+
 The window is now a small, quiet utility instead of a dense dashboard: one job per
 screen, a new mark, and everything you configure once tucked behind a single `高级`
 disclosure. Settings went from roughly twenty always-visible rows to eight, plus one

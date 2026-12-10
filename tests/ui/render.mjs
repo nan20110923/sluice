@@ -28,6 +28,7 @@ if (!asset) {
 const bundle = fs.readFileSync(path.join(dist, 'assets', asset), 'utf8');
 
 const calls = [];
+let powerOn = true;
 const status = {
   running: true,
   port: 8800,
@@ -68,7 +69,15 @@ const updateStatus = {
 };
 
 const responses = {
-  get_status: status,
+  get_status: () => ({ ...status, running: powerOn, port: powerOn ? 8800 : null }),
+  start_proxy: () => {
+    powerOn = true;
+    return { ...status, running: true, port: 8800 };
+  },
+  stop_proxy: () => {
+    powerOn = false;
+    return { ...status, running: false, port: null };
+  },
   get_config: {
     global: {
       port: { mode: 'auto', value: null, last_success: 8800, range: [8800, 8999] },
@@ -133,6 +142,20 @@ const responses = {
       response_bytes: 200,
       error: null,
     },
+    {
+      at: '2026-12-08T10:00:05.000Z',
+      level: 'info',
+      method: 'GET',
+      path: '/v1/models',
+      status: 304,
+      elapsed_ms: 4,
+      profile_id: 'opencode-go',
+      model: null,
+      session_prefix: 'sluice-2',
+      request_bytes: 0,
+      response_bytes: 0,
+      error: null,
+    },
   ],
   get_autostart_status: {
     enabled: false,
@@ -192,7 +215,8 @@ window.__TAURI__ = {
     invoke: async (cmd, args) => {
       calls.push({ cmd, args });
       if (!(cmd in responses)) throw new Error(`unexpected command: ${cmd}`);
-      return responses[cmd];
+      const reply = responses[cmd];
+      return typeof reply === 'function' ? reply(args) : reply;
     },
   },
 };
@@ -241,6 +265,42 @@ async function main() {
   check(
     'rail power block reflects state',
     (doc.getElementById('power-state')?.textContent ?? '') === '运行中',
+  );
+
+  // The one control changes meaning with the state: teal "start" while stopped,
+  // red "stop" while running. Colour is checked through the class contract so
+  // the stylesheet stays the single source of the actual tones.
+  const toggle = doc.getElementById('ov-toggle');
+  check(
+    'running toggle is the red stop variant',
+    toggle.classList.contains('stop') && !toggle.classList.contains('primary'),
+    toggle.className,
+  );
+
+  toggle.click();
+  await wait(120);
+  check('stop press invokes stop_proxy', calls.some((c) => c.cmd === 'stop_proxy'));
+  check(
+    'stopped toggle is the teal start variant',
+    toggle.classList.contains('primary') && !toggle.classList.contains('stop'),
+    toggle.className,
+  );
+  check(
+    'stopped hero reads 已停止',
+    (doc.getElementById('ov-state-text')?.textContent ?? '') === '已停止',
+  );
+  check(
+    'stopped rail dot is not lit',
+    doc.getElementById('power-dot')?.classList.contains('on') === false,
+  );
+
+  toggle.click();
+  await wait(120);
+  check('start press invokes start_proxy', calls.some((c) => c.cmd === 'start_proxy'));
+  check(
+    'running again restores the red stop variant',
+    toggle.classList.contains('stop') && !toggle.classList.contains('primary'),
+    toggle.className,
   );
 
   /* --------------------------------------------------------- upstreams */
@@ -389,7 +449,12 @@ async function main() {
     'log row rendered',
     (logRoot.querySelector('#lg-body')?.textContent ?? '').includes('/v1/chat/completions'),
   );
-  check('log count shown', (logRoot.querySelector('#lg-count')?.textContent ?? '').includes('1'));
+  check('log count shown', (logRoot.querySelector('#lg-count')?.textContent ?? '').includes('2'));
+  check(
+    '3xx status is neutral, not success or failure',
+    logRoot.querySelector('#lg-body .st-3xx')?.textContent === '304',
+    logRoot.querySelector('#lg-body .st-3xx')?.className ?? 'no st-3xx cell',
+  );
 
   const filter = logRoot.querySelector('#lg-filter');
   filter.value = 'nope-nothing';
@@ -519,6 +584,11 @@ async function main() {
   check(
     'release notes are revealed when available',
     setRoot.querySelector('#st-update-notes-wrap')?.classList.contains('open'),
+  );
+  check(
+    'available stage tones the dot as a decision, not an error',
+    setRoot.querySelector('#st-update-dot')?.classList.contains('warn') === true &&
+      setRoot.querySelector('#st-update-dot')?.hidden === false,
   );
 
   // Installing moves to "ready"; restart is the only remaining action.

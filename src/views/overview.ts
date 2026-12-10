@@ -148,7 +148,10 @@ function paintToggle(): void {
   if (!btn) return;
   const running = btn.dataset.running === 'true';
   btn.innerHTML = `${icon(running ? 'stop' : 'play')}<span>${running ? '停止' : '启动'}</span>`;
+  // One control, two meanings: teal while it would start the proxy, red while
+  // it would take it down.
   btn.classList.toggle('primary', !running);
+  btn.classList.toggle('stop', running);
 }
 
 export function apply(status: StatusSnapshot): void {

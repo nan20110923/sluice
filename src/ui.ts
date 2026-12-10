@@ -160,6 +160,7 @@ export function fmtMs(n: number): string {
 export function statusClass(status: number): string {
   if (status >= 500) return 'st-5xx';
   if (status >= 400) return 'st-4xx';
+  if (status >= 300) return 'st-3xx';
   return 'st-2xx';
 }
 
