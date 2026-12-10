@@ -131,7 +131,10 @@ export function mount(root: HTMLElement): void {
         <div class="card">
           <div class="row">
             <div class="row-main">
-              <div class="row-title" id="st-update-title">版本</div>
+              <div class="row-title">
+                <span class="dot" id="st-update-dot" hidden></span>
+                <span id="st-update-title">版本</span>
+              </div>
               <div class="row-desc" id="st-update-hint">手动检查会立即联网并报告结果</div>
             </div>
             <div class="row-control">
@@ -226,8 +229,8 @@ export function mount(root: HTMLElement): void {
                 </div>
                 <div class="reveal" id="st-regen-warn">
                   <div>
-                    <div class="banner info" style="margin:10px 16px 12px;">
-                      ${icon('info')}
+                    <div class="banner" style="margin:10px 16px 12px;">
+                      ${icon('warn')}
                       <span class="banner-body">重新生成会立刻重写所有托管条目；已连接的客户端需要换成新令牌，否则会收到 401。</span>
                     </div>
                   </div>
@@ -599,6 +602,7 @@ function renderUpdate(root: HTMLElement, status: UpdateStatus): void {
 
   // The row title names the stage; the current version reads on the right.
   const title = root.querySelector<HTMLElement>('#st-update-title');
+  const tone = root.querySelector<HTMLElement>('#st-update-dot');
   const version = root.querySelector<HTMLElement>('#st-version');
   if (version) {
     version.textContent = `v${status.current_version}`;
@@ -607,52 +611,69 @@ function renderUpdate(root: HTMLElement, status: UpdateStatus): void {
   const setTitle = (text: string) => {
     if (title) title.textContent = text;
   };
+  // Tone is a second channel, never the only one: the title always says the
+  // same thing in words. Quiet stages get no dot at all.
+  const setTone = (toneName: 'ok' | 'warn' | 'err' | null) => {
+    if (!tone) return;
+    tone.hidden = toneName === null;
+    tone.classList.toggle('ok', toneName === 'ok');
+    tone.classList.toggle('warn', toneName === 'warn');
+    tone.classList.toggle('err', toneName === 'err');
+  };
 
   switch (status.stage) {
     case 'dev':
       setTitle('版本');
+      setTone(null);
       hint.textContent = '开发构建不参与更新检查';
       actions.innerHTML = '';
       break;
 
     case 'checking':
       setTitle('正在检查更新');
+      setTone(null);
       hint.textContent = '正在读取发布信息…';
       actions.innerHTML = button('st-update-check', '检查中', 'restart', false);
       break;
 
     case 'up_to_date':
       setTitle('已是最新');
+      setTone('ok');
       hint.textContent = `v${status.current_version} 就是最新版本`;
       actions.innerHTML = button('st-update-check', '再检查一次', 'restart', false);
       break;
 
     case 'available':
       setTitle(`发现 v${status.version ?? ''}`);
+      setTone('warn');
       hint.textContent = '安装后需要重启一次才会生效';
       actions.innerHTML = `${button('st-update-restart', '重启并完成', 'play', true)}${button('st-update-install', '下载并安装', 'download', false)}`;
       break;
 
     case 'downloading':
       setTitle('正在下载');
+      setTone(null);
       hint.textContent = '完成后自动替换应用，不会中断代理';
       actions.innerHTML = button('st-update-check', '下载中', 'download', false);
       break;
 
     case 'ready':
       setTitle('已安装，等待重启');
+      setTone('ok');
       hint.textContent = '重启后运行新版本';
       actions.innerHTML = button('st-update-restart', '立即重启', 'restart', true);
       break;
 
     case 'failed':
       setTitle('检查失败');
+      setTone('err');
       hint.textContent = status.error ?? '未知错误';
       actions.innerHTML = `${button('st-update-check', '重试', 'restart', false)}${button('st-update-release', '发布页', 'info', false)}`;
       break;
 
     default:
       setTitle('版本');
+      setTone(null);
       hint.textContent = '手动检查会立即联网并报告结果';
       actions.innerHTML = button('st-update-check', '检查更新', 'restart', false);
       break;

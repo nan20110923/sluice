@@ -32,6 +32,7 @@
   --ok: #4ade80;
   --warn: #f5b94a;
   --err: #f87171;
+  --err-ink: #2a0a0a;
 
   /* geometry */
   --r-sm: 6px;
@@ -81,8 +82,9 @@
   --accent-ink: #ffffff;
   --accent-soft: rgba(14, 124, 116, 0.1);
   --ok: #15803d;
-  --warn: #9a5b00;
+  --warn: #8a5200;
   --err: #b42318;
+  --err-ink: #ffffff;
 
   --lift-1: 0 1px 2px rgba(12, 16, 20, 0.06);
   --lift-2: 0 18px 48px -14px rgba(12, 16, 20, 0.25), 0 2px 6px rgba(12, 16, 20, 0.08);
@@ -358,8 +360,21 @@ a:hover {
 }
 
 .dot.on {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 15%, transparent);
+}
+
+/* Static tone dots (update state). No halo: only the live dot glows. */
+.dot.ok {
   background: var(--ok);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ok) 15%, transparent);
+}
+
+.dot.warn {
+  background: var(--warn);
+}
+
+.dot.err {
+  background: var(--err);
 }
 
 /* ==========================================================================
@@ -638,6 +653,23 @@ a:hover {
   background: color-mix(in oklab, var(--accent) 80%, var(--text));
 }
 
+/* Stop is the one action that takes the service down: red, filled, same
+   geometry as the primary it replaces. Red here means "this ends something",
+   not "error" — the pair 启动/停止 reads as two halves of one switch. */
+.btn.stop {
+  background: var(--err);
+  color: var(--err-ink);
+  font-weight: 600;
+}
+
+.btn.stop:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--err) 88%, var(--text));
+}
+
+.btn.stop:active:not(:disabled) {
+  background: color-mix(in oklab, var(--err) 80%, var(--text));
+}
+
 .btn.lg {
   height: 32px;
   padding: 0 15px;
@@ -671,11 +703,33 @@ a:hover {
   background: color-mix(in oklab, var(--err) 12%, transparent);
 }
 
-/* Armed destructive action: the second press commits. */
-.btn.armed {
-  background: color-mix(in oklab, var(--err) 16%, transparent);
-  color: var(--err);
+/* Armed destructive action: the second press commits. Filled, so it cannot be
+   confused with the resting state. The plain/danger variants are spelled out
+   because their own :hover rules are more specific than .btn.armed:hover and
+   would otherwise wash the red away under the cursor that just armed it. */
+.btn.armed,
+.btn.plain.armed,
+.btn.plain.subtle.armed,
+.btn.danger.armed {
+  background: var(--err);
+  color: var(--err-ink);
+  font-weight: 600;
   animation: arm-in var(--dur-2) var(--ease-spring);
+}
+
+.btn.armed:hover:not(:disabled),
+.btn.plain.armed:hover:not(:disabled),
+.btn.plain.subtle.armed:hover:not(:disabled),
+.btn.danger.armed:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--err) 88%, var(--text));
+  color: var(--err-ink);
+}
+
+.btn.armed:active:not(:disabled),
+.btn.plain.armed:active:not(:disabled),
+.btn.plain.subtle.armed:active:not(:disabled),
+.btn.danger.armed:active:not(:disabled) {
+  background: color-mix(in oklab, var(--err) 80%, var(--text));
 }
 
 @keyframes arm-in {
@@ -1251,10 +1305,15 @@ select.field {
   height: 24px;
   white-space: nowrap;
   font-size: 11.5px;
-  color: var(--err);
-  background: color-mix(in oklab, var(--err) 14%, transparent);
+  font-weight: 600;
+  color: var(--err-ink);
+  background: var(--err);
   border-radius: var(--r-sm);
   animation: arm-in var(--dur-2) var(--ease-spring);
+}
+
+.item-actions .icon-btn.armed:hover {
+  background: color-mix(in oklab, var(--err) 88%, var(--text));
 }
 
 /* Inline editor: expands from the row that opened it. */
@@ -1538,15 +1597,22 @@ select.field {
   }
 }
 
-.st-2xx {
+/* Status tones must outrank `.log-table td`'s own colour (0,1,1), which is why
+   they are scoped to the cell rather than left as bare utility classes. */
+.log-table td.st-2xx {
   color: var(--ok);
 }
 
-.st-4xx {
+/* A redirect is neither success nor failure; keep it neutral. */
+.log-table td.st-3xx {
+  color: var(--text-2);
+}
+
+.log-table td.st-4xx {
   color: var(--warn);
 }
 
-.st-5xx {
+.log-table td.st-5xx {
   color: var(--err);
 }
 
@@ -1751,6 +1817,10 @@ select.field {
   transform-origin: left;
   background: color-mix(in oklab, var(--accent) 50%, transparent);
   animation: toast-progress linear forwards;
+}
+
+.toast.err .toast-progress {
+  background: color-mix(in oklab, var(--err) 60%, transparent);
 }
 
 @keyframes toast-progress {

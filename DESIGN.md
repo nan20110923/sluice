@@ -66,11 +66,25 @@ Single accent. Accent means **"this is live / this is the action"** and nothing 
 | `text-3` | `#828C99` | `#666F7A` | tertiary / descriptions |
 | `accent` | `#4FD1C5` | `#0E7C74` | live state, primary action |
 | `accent-ink` | `#05201D` | `#FFFFFF` | text on accent |
-| `ok` / `warn` / `err` | `#4ADE80` / `#F5B94A` / `#F87171` | `#15803D` / `#9A5B00` / `#B42318` | semantic only |
+| `err-ink` | `#2A0A0A` | `#FFFFFF` | text on an `err` fill |
+| `ok` / `warn` / `err` | `#4ADE80` / `#F5B94A` / `#F87171` | `#15803D` / `#8A5200` / `#B42318` | semantic only |
 
 Semantic fills are `color-mix(in oklab, var(--tone) 10–14%, var(--surface))` with a
 matching hairline — never a saturated block. Status is **a dot plus a word**, never
 colour alone.
+
+**Red has exactly two jobs**, and they are different things:
+
+- **`err` as a fill** — a button that ends something (`停止`) or a destructive
+  confirmation (`确认删除`, `确认重新生成`). Filled, with `err-ink` text, so it
+  cannot be mistaken for a resting control. This is *not* an error state.
+- **`err` as a tone** — something actually failed (a 5xx row, a failed update check,
+  an unparseable client file). Text, dot or banner tint, never a solid block.
+
+The same two rules apply to `warn` (a decision needs you: update available, 4xx,
+drift) and `ok` (it worked: 2xx, up to date). A 3xx is neither — it stays neutral
+`text-2`.
+
 
 **Contrast is a hard requirement, not a target.** Every text token is verified ≥ 4.5:1
 against both `surface` and `bg`:
@@ -164,8 +178,10 @@ Rules:
 ## 6. Components
 
 - **Hero (Overview).** One card: live state (dot + word), address in mono, one sentence
-  of consequence, one primary button (`启动` / `停止`). The rail footer mirrors the same
-  state read-only; there is exactly **one** place to start or stop the proxy.
+  of consequence, one button. While stopped it is `启动` in accent; while running it
+  is `停止` filled `err` — same geometry, opposite meaning, so the pair reads as one
+  switch. The rail footer mirrors the same state read-only; there is exactly **one**
+  place to start or stop the proxy.
 - **Rows.** `row-title` + optional `row-desc` + `row-control`. Controls are switches,
   segmented controls, or plain text buttons; nothing is boxed unless it is a field.
 - **Fields.** Filled wells (`surface-2` + 1px `line` ring) that gain an accent ring on
@@ -188,7 +204,10 @@ Rules:
 
 - **Press has an answer; press again takes it back.** Toggles flip optimistically.
 - **Nothing that loses data is one press.** Delete and token regeneration arm in place,
-  explain the consequence, auto-disarm after 4 s; Esc cancels.
+  explain the consequence, auto-disarm after 4 s; Esc cancels. The armed control is a
+  **solid `err` fill** with the consequence spelled out next to it — a tinted outline
+  was too easy to miss and, because `:hover` outranked it, lost its colour under the
+  cursor that had just armed it.
 - **Don't interrupt hands.** Preferences save on change (no Save button) with an inline
   `已保存` acknowledgment. The upstream editor is the one place with an explicit
   `保存`, because it is a multi-field object; Esc closes it and ⌘S saves.
