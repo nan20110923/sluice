@@ -331,9 +331,15 @@ pub fn default_client_path() -> Option<PathBuf> {
 /// Turn whatever the user typed into a stored path, or `None` for auto-detect.
 ///
 /// `~` and `~/…` are expanded against the home directory because the field's
-/// placeholder promises it; everything else is taken as typed. A path that
-/// cannot be resolved (no home directory, bare `~`) falls back to auto-detect
-/// rather than storing a relative path that would write into the process CWD.
+/// placeholder promises it. Everything else is taken as typed, with one
+/// exception: a path this platform reads as *relative* is refused, because it
+/// would write into whatever directory the process happened to start in.
+///
+/// "Absolute" here cannot mean `Path::is_absolute()`: on Windows that is false
+/// for `/Users/me/.workbuddy/models.json`, which is a perfectly valid target
+/// carried over from a macOS install. A leading separator, a drive prefix, or a
+/// UNC path all count, so a config moved between machines keeps working instead
+/// of silently reverting to auto-detect.
 pub fn normalize_client_path(input: &str) -> Option<PathBuf> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -346,7 +352,30 @@ pub fn normalize_client_path(input: &str) -> Option<PathBuf> {
             |rest| dirs::home_dir().map(|home| home.join(rest)),
         ),
     };
-    expanded.filter(|p| p.is_absolute())
+    expanded.filter(|p| is_rooted(p))
+}
+
+/// True when `path` names a location from a root rather than the working
+/// directory, on any platform this build might read a config from.
+fn is_rooted(path: &Path) -> bool {
+    if path.is_absolute() {
+        return true;
+    }
+    // A POSIX-style absolute path is not "absolute" on Windows, and a UNC path
+    // (`\\server\share`) is not "absolute" on macOS; both are still rooted, and
+    // refusing them would discard a config carried between machines.
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    text.starts_with('/')
+        || text.starts_with('\\')
+        // A drive-qualified path. `C:\foo` already matched is_absolute on
+        // Windows; this also keeps it on macOS. `C:foo` deliberately does not
+        // match — that is drive-relative, i.e. the cwd hazard again.
+        || (text.len() >= 3
+            && text.as_bytes()[0].is_ascii_alphabetic()
+            && text.as_bytes()[1] == b':'
+            && matches!(text.as_bytes()[2], b'\\' | b'/'))
 }
 
 #[cfg(test)]
@@ -607,14 +636,26 @@ mod tests {
         // directory the process happened to start in.
         assert_eq!(normalize_client_path(".workbuddy/models.json"), None);
         assert_eq!(normalize_client_path("models.json"), None);
+        // Drive-relative on Windows: `C:foo` means "foo under the current
+        // directory of drive C", which is exactly the cwd hazard again.
+        assert_eq!(normalize_client_path(r"C:models.json"), None);
     }
 
     #[test]
-    fn a_path_from_another_os_is_kept_but_not_resolved_here() {
-        // Config migrated from macOS onto Windows: the stored string is left
-        // alone (it is absolute on its own platform's terms), and callers rely
-        // on the existence check rather than silently rewriting it.
+    fn a_path_from_another_os_is_kept() {
+        // A config carried between machines must not lose its target just
+        // because the separator does not match the host. On Windows
+        // `Path::is_absolute()` is false for this string, which is precisely
+        // why the check cannot be built on it.
         let mac = "/Users/someone/.workbuddy/models.json";
         assert_eq!(normalize_client_path(mac), Some(PathBuf::from(mac)));
+
+        let win = r"D:\Sluice\models.json";
+        assert_eq!(normalize_client_path(win), Some(PathBuf::from(win)));
+
+        // UNC share: rooted on any Windows host, and meaningful to keep even
+        // when configured from macOS.
+        let unc = r"\\server\share\.workbuddy\models.json";
+        assert_eq!(normalize_client_path(unc), Some(PathBuf::from(unc)));
     }
 }
