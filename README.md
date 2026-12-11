@@ -29,16 +29,21 @@ v0.2：在 v0.1 的代理与桌面壳之上加入应用内更新。
 |---|
 | 自定义网络代理地址配置 |
 | 钥匙串存储密钥（当前明文 0600） |
-| Windows 构建 |
 | Apple 签名与公证（更新包另有 minisign 校验，见 [ADR 0001](docs/adr/0001-in-app-updates.md)） |
+| Windows Authenticode 签名（同上，靠 minisign，见 [ADR 0002](docs/adr/0002-windows-port.md)） |
 
 ## 安装与更新
 
 正式使用请把 `Sluice.app` 放到 `/Applications`——更新器原地替换的就是这个路径，LaunchAgent 也指向它。
 
+Windows 版从 Releases 下载 `Sluice_x.y.z_x64-setup.exe`。装到用户目录，不需要管理员权限，
+后续更新也不弹 UAC；首次运行可能被 SmartScreen 拦一次（无 Authenticode 签名，
+见 [ADR 0002](docs/adr/0002-windows-port.md)），点「更多信息 → 仍要运行」。
+
 - **0.1.0 → 0.2.0**：0.1.0 没有更新器，需从 [Releases](https://github.com/nan20110923/sluice/releases) 手动下载安装一次。
 - **0.2.0 之后**：启动几秒后静默检查；设置页「关于与更新」显示版本、发布说明、下载进度，下载完成后由你按重启。
 - 更新包在安装前校验 minisign 签名；校验失败不会改动现有版本。
+- Windows 上安装时应用会退出，装完自动打开新版本（没有「等待重启」这一步）。
 
 ## 运行桌面应用
 
