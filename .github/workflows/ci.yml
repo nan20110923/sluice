@@ -1,0 +1,119 @@
+name: ci
+
+# Two jobs with different purposes.
+#
+# `test` is the correctness gate on every push and PR. It runs on a real Windows
+# host because two failures only exist there: `RunEvent::Reopen` is a macOS-gated
+# variant, and Tauri's bundler needs a Windows toolchain. Cross-compiling from
+# macOS stops at ring's C build, so this is the only cheap way to keep the port
+# compiling (ADR 0002).
+#
+# `bundle-windows` produces an actual NSIS installer and uploads it. Pushing to
+# main or dispatching the workflow manually is enough to get a downloadable
+# build — no tag, no release, nothing published.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: macOS
+          - os: windows-latest
+            name: Windows
+    runs-on: ${{ matrix.os }}
+    name: Test (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          key: ${{ matrix.name }}
+
+      - run: npm ci
+
+      - name: Build the frontend
+        run: npx vite build
+
+      - name: Frontend renders and wires up
+        # jsdom stubs the Tauri bridge, so this runs anywhere.
+        run: node tests/ui/render.mjs
+
+      # The bundle is platform-specific, so the other platform's wording and
+      # button sets are never exercised by the host build. Build and test it
+      # explicitly on every run.
+      - name: Frontend on the non-host platform
+        shell: bash
+        run: |
+          if [ "${{ matrix.name }}" = "Windows" ]; then other=macos; else other=windows; fi
+          TAURI_ENV_PLATFORM="$other" npx vite build
+          node tests/ui/render.mjs
+
+      - name: Rust tests
+        run: cargo test --workspace
+
+      - name: Type-check the desktop shell
+        run: cargo check -p sluice-app
+
+  bundle-windows:
+    # Skip on pull requests: a PR does not need an installer, and the build is
+    # the slowest step. Push to main or `workflow_dispatch` gets one.
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    name: Bundle (Windows x64)
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          key: windows-bundle
+
+      - run: npm ci
+
+      # Tauri's Windows bundler cannot cross-compile: NSIS and the resource
+      # compiler need a real Windows host (design §7.2).
+      #
+      # Signing keys are optional here. Without them the build still produces a
+      # working installer, just with no `.sig` — so a fork or a local test run
+      # is not blocked on secrets it does not have.
+      - name: Build NSIS installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --target x86_64-pc-windows-msvc
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sluice-windows-x64
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+            target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sig
