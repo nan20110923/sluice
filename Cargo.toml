@@ -13,9 +13,13 @@ async-stream = "0.3"
 axum = "0.8"
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
+dirs = "7"
 futures-util = "0.3"
 http = "1"
-reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls", "http2", "charset", "json"] }
+# system-proxy reads the OS proxy settings; rustls-tls-native-roots trusts the OS
+# certificate store so corporate TLS interception works. Both are needed on every
+# platform, not just Windows.
+reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls-native-roots", "system-proxy", "http2", "charset", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
