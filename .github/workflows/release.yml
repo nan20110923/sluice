@@ -157,21 +157,34 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import datetime, json, os, pathlib
+          import datetime, json, os, pathlib, shutil
 
           tag = os.environ["TAG"]
           version = os.environ["VERSION"]
           base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}"
 
-          # The `.sig` file holds the raw base64 minisign signature, which is
-          # exactly what the updater expects in `signature`.
-          def sig(path):
-              return pathlib.Path(path).read_text().strip()
+          # `download-artifact` restores the tree that upload-artifact captured,
+          # whose depth is not fixed: the macOS upload spans two directories, so
+          # its files land one level deeper than the Windows ones. Search
+          # recursively, and insist on exactly one match — a silent second hit
+          # would ship the wrong file and a missing one means the build failed
+          # to produce it.
+          def one(root, pattern, what):
+              found = sorted(pathlib.Path(root).rglob(pattern))
+              if len(found) != 1:
+                  raise SystemExit(f"expected exactly one {what} under {root}, got {found}")
+              return found[0]
 
-          mac = next(pathlib.Path("artifacts/macos").rglob("*.app.tar.gz"))
-          mac_sig = next(pathlib.Path("artifacts/macos").rglob("*.app.tar.gz.sig"))
-          win = next(pathlib.Path("artifacts/windows").rglob("*-setup.exe"))
-          win_sig = next(pathlib.Path("artifacts/windows").rglob("*-setup.exe.sig"))
+          # The `.sig` holds the raw base64 minisign signature, which is exactly
+          # what the updater expects in `signature`.
+          def sig(path):
+              return path.read_text().strip()
+
+          mac = one("artifacts/macos", "*.app.tar.gz", "macOS updater archive")
+          mac_sig = one("artifacts/macos", "*.app.tar.gz.sig", "macOS signature")
+          dmg = one("artifacts/macos", "*.dmg", "DMG")
+          win = one("artifacts/windows", "*-setup.exe", "NSIS installer")
+          win_sig = one("artifacts/windows", "*-setup.exe.sig", "NSIS signature")
 
           # Publish both the bare `{os}-{arch}` key and the installer-specific
           # one; the updater tries the specific key first.
@@ -189,9 +202,18 @@ jobs:
                   .strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
               "platforms": platforms,
           }
-          pathlib.Path("artifacts/latest.json").write_text(json.dumps(doc, indent=2) + "\n")
-          pathlib.Path("artifacts/notes.md").write_text(os.environ["NOTES"])
+
+          # Flatten into one directory of known files, so the publish step never
+          # has to guess a depth a second time.
+          out = pathlib.Path("release-assets")
+          out.mkdir(exist_ok=True)
+          (out / "latest.json").write_text(json.dumps(doc, indent=2) + "\n")
+          (out / "notes.md").write_text(os.environ["NOTES"])
+          for src in (mac, mac_sig, dmg, win, win_sig):
+              shutil.copy2(src, out / src.name)
+
           print(json.dumps(doc, indent=2))
+          print("\nassets:", sorted(p.name for p in out.iterdir()))
           PY
 
       - name: Publish the release
@@ -199,13 +221,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # `release-assets/` is flat and every file in it belongs in the
+          # release, so there is nothing to glob and nothing to get wrong.
           gh release create "$GITHUB_REF_NAME" \
             --title "Sluice $GITHUB_REF_NAME" \
-            --notes-file artifacts/notes.md \
+            --notes-file release-assets/notes.md \
             --verify-tag \
-            artifacts/latest.json \
-            artifacts/macos/*.app.tar.gz \
-            artifacts/macos/*.app.tar.gz.sig \
-            artifacts/macos/*.dmg \
-            artifacts/windows/*-setup.exe \
-            artifacts/windows/*-setup.exe.sig
+            release-assets/latest.json \
+            release-assets/*.app.tar.gz \
+            release-assets/*.app.tar.gz.sig \
+            release-assets/*.dmg \
+            release-assets/*-setup.exe \
+            release-assets/*-setup.exe.sig

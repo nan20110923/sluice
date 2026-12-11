@@ -4,7 +4,7 @@ All notable changes to Sluice are documented here. The release workflow copies
 the section for the pushed tag into the GitHub Release body, and that same text
 is what the in-app update card shows — so keep entries user-facing.
 
-## Unreleased
+## 0.3.0
 
 Sluice now builds and runs on Windows, from the same tag and the same release feed as
 the macOS build. The proxy itself was already portable; what kept it macOS-only was the
