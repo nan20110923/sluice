@@ -106,9 +106,12 @@ export interface AppConfig {
 
 export interface AutostartStatus {
   enabled: boolean;
-  plist_path: string;
+  /** Plist path on macOS, registry key path on Windows. */
+  entry_path: string;
   executable: string;
   executable_exists: boolean;
+  /** True when the platform also respawns the app after a crash. */
+  keeps_alive: boolean;
 }
 
 export interface SyncReport {

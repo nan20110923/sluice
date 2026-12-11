@@ -1,4 +1,5 @@
 import { api, type AppConfig, type NetworkMode, type SessionStrategy, type UpdateStatus } from '../api';
+import { isMac, isWindows } from '../platform';
 import {
   applyTheme,
   errorText,
@@ -47,7 +48,9 @@ export function mount(root: HTMLElement): void {
           <div class="row">
             <div class="row-main">
               <div class="row-title">开机自启</div>
-              <div class="row-desc">登录时在菜单栏静默启动</div>
+              <div class="row-desc">${
+                isMac ? '登录时静默启动，崩溃后自动拉起' : '登录时静默启动（崩溃后不会自动拉起）'
+              }</div>
             </div>
             <div class="row-control">
               <span class="saved-flag" data-ack="autostart">${icon('check')}已保存</span>
@@ -96,7 +99,9 @@ export function mount(root: HTMLElement): void {
               <div class="row">
                 <div class="row-main">
                   <div class="input-wrap">
-                    <input class="field mono" id="st-client-path" placeholder="留空自动探测 · ~/.workbuddy/models.json" autocomplete="off" spellcheck="false" />
+                    <input class="field mono" id="st-client-path" placeholder="留空自动探测 · ${
+                      isMac ? '~/.workbuddy/models.json' : '%USERPROFILE%\\.workbuddy\\models.json'
+                    }" autocomplete="off" spellcheck="false" />
                     <button class="icon-btn" id="st-client-clear" title="恢复自动探测" aria-label="恢复自动探测">${icon('err', 13)}</button>
                   </div>
                 </div>
@@ -205,7 +210,7 @@ export function mount(root: HTMLElement): void {
                 <div class="row">
                   <div class="row-main">
                     <div class="row-title">网络模式</div>
-                    <div class="row-desc">跟随系统会读取 macOS 代理与 HTTP(S)_PROXY</div>
+                    <div class="row-desc">跟随系统会读取系统代理设置与 HTTP(S)_PROXY</div>
                   </div>
                   <div class="row-control" id="st-network"></div>
                 </div>
@@ -510,20 +515,18 @@ function fill(
   });
 
   const netHost = root.querySelector<HTMLElement>('#st-network')!;
+  // `custom` stays in the config enum so old files keep loading, but it is not
+  // offered here: a picked-but-ignored option is worse than a missing one.
   const netSeg = segmented(
     [
       { value: 'system', label: '跟随系统' },
       { value: 'direct', label: '直连' },
-      { value: 'custom', label: '自定义' },
     ],
-    config.global.network_mode,
+    config.global.network_mode === 'custom' ? 'system' : config.global.network_mode,
     async (value) => {
       setSegment(netSeg, value);
       try {
         await api.setNetworkMode(value as NetworkMode);
-        if (value === 'custom') {
-          toast('自定义代理地址暂未开放，当前等同直连', { kind: 'info', ttl: 5000 });
-        }
       } catch (err) {
         toastError(err, '网络模式未保存');
       }
@@ -646,17 +649,23 @@ function renderUpdate(root: HTMLElement, status: UpdateStatus): void {
     case 'available':
       setTitle(`发现 v${status.version ?? ''}`);
       setTone('warn');
-      hint.textContent = '安装后需要重启一次才会生效';
-      actions.innerHTML = `${button('st-update-restart', '重启并完成', 'play', true)}${button('st-update-install', '下载并安装', 'download', false)}`;
+      hint.textContent = isWindows ? '安装时应用会退出，完成后自动重新打开' : '安装后需要重启一次才会生效';
+      actions.innerHTML = isWindows
+        ? button('st-update-install', '下载并安装', 'download', true)
+        : `${button('st-update-restart', '重启并完成', 'play', true)}${button('st-update-install', '下载并安装', 'download', false)}`;
       break;
 
     case 'downloading':
       setTitle('正在下载');
       setTone(null);
-      hint.textContent = '完成后自动替换应用，不会中断代理';
+      hint.textContent = isWindows
+        ? '下载完成后会关闭应用并启动安装程序'
+        : '完成后自动替换应用，不会中断代理';
       actions.innerHTML = button('st-update-check', '下载中', 'download', false);
       break;
 
+    // Windows never reaches this stage: the installer takes the process down
+    // inside `download_and_install`. See `update::install`.
     case 'ready':
       setTitle('已安装，等待重启');
       setTone('ok');

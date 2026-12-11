@@ -575,11 +575,18 @@ async function main() {
     'check invokes the command',
     calls.some((c) => c.cmd === 'check_for_update'),
   );
+  // macOS: install parses into "ready", and restart is a separate press.
+  // Windows: the installer takes the process down from inside install, so there
+  // is no ready stage and install is the only action offered (update::install).
+  const windowsBuild = bundle.includes('dataset.platform="windows"');
+
   check(
-    'available state offers install and restart',
+    windowsBuild ? 'available state offers install only' : 'available state offers install and restart',
     (setRoot.querySelector('#st-update-title')?.textContent ?? '').includes('v0.2.1') &&
       setRoot.querySelector('#st-update-install') !== null &&
-      setRoot.querySelector('#st-update-restart') !== null,
+      (windowsBuild
+        ? setRoot.querySelector('#st-update-restart') === null
+        : setRoot.querySelector('#st-update-restart') !== null),
   );
   check(
     'release notes are revealed when available',
@@ -591,18 +598,21 @@ async function main() {
       setRoot.querySelector('#st-update-dot')?.hidden === false,
   );
 
-  // Installing moves to "ready"; restart is the only remaining action.
+  // Install: on macOS this parses into "ready" and asks for a restart; on
+  // Windows the process is gone by then, so the buttons are the whole story.
   setRoot.querySelector('#st-update-install').click();
   await wait(160);
   check('install invokes the command', calls.some((c) => c.cmd === 'install_update'));
-  check(
-    'ready state asks for a restart',
-    (setRoot.querySelector('#st-update-title')?.textContent ?? '').includes('等待重启') &&
-      setRoot.querySelector('#st-update-restart') !== null,
-  );
-  setRoot.querySelector('#st-update-restart').click();
-  await wait(80);
-  check('restart invokes the command', calls.some((c) => c.cmd === 'restart_for_update'));
+  if (!windowsBuild) {
+    check(
+      'ready state asks for a restart',
+      (setRoot.querySelector('#st-update-title')?.textContent ?? '').includes('等待重启') &&
+        setRoot.querySelector('#st-update-restart') !== null,
+    );
+    setRoot.querySelector('#st-update-restart').click();
+    await wait(80);
+    check('restart invokes the command', calls.some((c) => c.cmd === 'restart_for_update'));
+  }
 
   const autoUpdate = setRoot.querySelector('#st-update-auto');
   autoUpdate.click();

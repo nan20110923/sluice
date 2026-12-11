@@ -1,4 +1,5 @@
 import { api, type StatusSnapshot } from './api';
+import { chord, isMac, isWindows, modLabel } from './platform';
 import * as overview from './views/overview';
 import * as upstreams from './views/upstreams';
 import * as logs from './views/logs';
@@ -89,6 +90,11 @@ for (const btn of document.querySelectorAll<HTMLElement>('.nav-item')) {
 
 window.addEventListener('sluice:status', () => void refreshStatus());
 
+// Windows hides the window to the tray on close; explain it the first time.
+window.addEventListener('close-hint', () => {
+  toast('Sluice 仍在运行，代理未中断 · 点托盘图标可重新打开', { kind: 'info', ttl: 7000 });
+});
+
 // The tray can change state behind the window's back.
 window.addEventListener('focus', () => void refreshStatus());
 
@@ -99,11 +105,11 @@ window.addEventListener('focus', () => void refreshStatus());
 /* --------------------------------------------------------------- shortcuts */
 
 const SHORTCUTS: { keys: string; label: string }[] = [
-  { keys: '⌘ 1 — 4', label: '切换 概览 / 上游 / 日志 / 设置' },
-  { keys: '⌘ R', label: '刷新当前页面数据' },
-  { keys: '⌘ K', label: '聚焦搜索 / 过滤器' },
+  { keys: `${chord('1 — 4')}`, label: '切换 概览 / 上游 / 日志 / 设置' },
+  { keys: chord('R'), label: '刷新当前页面数据' },
+  { keys: chord('K'), label: '聚焦搜索 / 过滤器' },
   { keys: '/', label: '聚焦搜索（输入框外）' },
-  { keys: '⌘ /', label: '打开或关闭本表' },
+  { keys: chord('/'), label: '打开或关闭本表' },
   { keys: 'Esc', label: '关闭编辑器 / 取消待确认操作' },
 ];
 
@@ -210,7 +216,21 @@ document.addEventListener('keydown', (event) => {
 
 /* -------------------------------------------------------------------- boot */
 
+/** Fill the shortcut badges and titles with this platform's modifier. */
+function applyPlatformChrome(): void {
+  document.documentElement.dataset.platform = isMac ? 'macos' : isWindows ? 'windows' : 'other';
+  for (const el of document.querySelectorAll<HTMLElement>('.nav-key[data-key]')) {
+    el.textContent = `${isMac ? modLabel : modLabel + ' '}${el.dataset.key}`;
+  }
+  for (const btn of document.querySelectorAll<HTMLElement>('.nav-item')) {
+    const label = btn.querySelector('.nav-label')?.textContent?.trim();
+    const key = btn.querySelector<HTMLElement>('.nav-key')?.dataset.key;
+    if (label && key) btn.title = `${label} ${chord(key)}`;
+  }
+}
+
 function boot(): void {
+  applyPlatformChrome();
   mountShortcuts();
   watchSystemTheme();
   show('overview');

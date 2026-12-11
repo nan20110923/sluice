@@ -57,9 +57,13 @@
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
   --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
 
-  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue',
-    'PingFang SC', 'Hiragino Sans GB', sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace;
+  /* The macOS entries resolve first and the Windows ones never match there, so
+     one stack serves both: each platform picks its own UI and CJK face. */
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text',
+    'Segoe UI', 'Helvetica Neue', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB',
+    sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, 'Cascadia Mono', Consolas, Menlo,
+    monospace;
 }
 
 :root[data-theme='light'] {
@@ -221,11 +225,21 @@ a:hover {
 
 /* macOS overlay title bar. The rail's strip covers the traffic lights; the
    stage gets its own strip so the whole top edge of the window drags, which is
-   what people expect from a native title bar. */
+   what people expect from a native title bar.
+
+   Windows keeps the system title bar (ADR 0002), so there is no traffic-light
+   gap to reserve and no need for an in-app drag strip. */
 .rail-drag {
   height: 42px;
   flex: none;
   margin: 0 -10px;
+}
+
+/* Windows draws its own title bar, so the 42px strip that covers the macOS
+   traffic lights would just be blank space under the system chrome. Keep a
+   small inset so the mark is not flush against the title bar. */
+:root[data-platform='windows'] .rail-drag {
+  height: 14px;
 }
 
 .brand {
