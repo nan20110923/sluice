@@ -72,10 +72,14 @@ impl PortConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NetworkMode {
-    /// Follow the OS: SystemConfiguration on macOS plus proxy env vars.
+    /// Follow the OS: its proxy settings plus proxy env vars.
     #[default]
     System,
     Direct,
+    /// Not offered in the UI yet. Kept so a config written by an earlier build
+    /// still deserializes; `#[serde(other)]` would instead absorb every future
+    /// typo and every future legitimate value (ADR 0002). Behaves like `System`
+    /// until a per-profile proxy URL exists.
     Custom,
 }
 

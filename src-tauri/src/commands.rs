@@ -241,22 +241,24 @@ pub async fn refresh_models(state: State<'_, AppState>) -> CmdResult<Vec<Discove
     state.set_models(models.clone());
 
     // Cache so the UI can show models before a refresh after restart.
-    let _ = sluice_core::store::write_json(
-        &paths::app_data_dir().join("models-cache.json"),
-        &models,
-    );
+    if let Some(dir) = paths::app_data_dir() {
+        let _ = sluice_core::store::write_json(&dir.join("models-cache.json"), &models);
+    }
 
     Ok(models)
 }
 
 #[tauri::command]
 pub fn load_cached_models() -> Vec<DiscoveredModel> {
-    sluice_core::store::read_json::<Vec<DiscoveredModel>>(
-        &paths::app_data_dir().join("models-cache.json"),
-    )
-    .ok()
-    .flatten()
-    .unwrap_or_default()
+    match paths::app_data_dir() {
+        Some(dir) => sluice_core::store::read_json::<Vec<DiscoveredModel>>(
+            &dir.join("models-cache.json"),
+        )
+        .ok()
+        .flatten()
+        .unwrap_or_default(),
+        None => Vec::new(),
+    }
 }
 
 #[tauri::command]
@@ -325,7 +327,9 @@ pub fn check_client_drift(state: State<'_, AppState>) -> CmdResult<DriftReport> 
     let cfg = state.config();
     let port = state.port().unwrap_or(0);
     let desired = cfg.desired_models(port, &state.models());
-    let path = cfg.client_path();
+    let path = cfg
+        .client_path()
+        .ok_or_else(|| "no client path: the OS reports no home directory".to_string())?;
 
     let kinds = client_sync::drift(&path, &desired)
         .map_err(|e| e.to_string())?
@@ -342,17 +346,20 @@ pub fn check_client_drift(state: State<'_, AppState>) -> CmdResult<DriftReport> 
     Ok(DriftReport { kinds, path: path.display().to_string() })
 }
 
+/// The effective client path, empty when it cannot be resolved.
 #[tauri::command]
 pub fn get_client_path(state: State<'_, AppState>) -> String {
-    state.config().client_path().display().to_string()
+    state
+        .config()
+        .client_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default()
 }
 
 #[tauri::command]
 pub fn set_client_path(state: State<'_, AppState>, path: String) -> CmdResult<()> {
     let mut cfg = state.config();
-    let trimmed = path.trim();
-    cfg.client_models_path =
-        if trimmed.is_empty() { None } else { Some(std::path::PathBuf::from(trimmed)) };
+    cfg.client_models_path = client_sync::normalize_client_path(&path);
     state.update_config(cfg)
 }
 
@@ -415,10 +422,15 @@ pub fn set_user_agent(state: State<'_, AppState>, value: String) -> CmdResult<()
 
 #[tauri::command]
 pub fn get_app_paths() -> Value {
+    // Empty strings when the OS reports no data directory; the frontend treats
+    // them as "unavailable" rather than showing a path that does not exist.
+    let show = |p: Option<std::path::PathBuf>| {
+        p.map(|p| p.display().to_string()).unwrap_or_default()
+    };
     json!({
-        "config": paths::config_path().display().to_string(),
-        "logs": paths::log_dir().display().to_string(),
-        "backups": paths::backup_dir().display().to_string(),
+        "config": show(paths::config_path()),
+        "logs": show(paths::log_dir()),
+        "backups": show(paths::backup_dir()),
     })
 }
 

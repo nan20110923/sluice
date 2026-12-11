@@ -307,22 +307,46 @@ pub enum DriftKind {
     Duplicates,
 }
 
-/// Default client config location: `~/.workbuddy/models.json`, unless an
+/// Default client config location: `<home>/.workbuddy/models.json`, unless an
 /// override variable points elsewhere.
-pub fn default_client_path() -> PathBuf {
+///
+/// WorkBuddy resolves this with `os.homedir()` joined to its product's
+/// `dataFolderName`, with no per-platform branch, so the same rule holds on
+/// Windows (`%USERPROFILE%\.workbuddy\models.json`) and macOS. `dirs::home_dir`
+/// is what makes that true on our side too.
+///
+/// `None` when neither variable is set and the OS reports no home directory.
+pub fn default_client_path() -> Option<PathBuf> {
     for key in ["WORKBUDDY_CONFIG_DIR", "CODEBUDDY_CONFIG_DIR"] {
         if let Ok(dir) = std::env::var(key) {
             let dir = dir.trim();
             if !dir.is_empty() {
-                return Path::new(dir).join("models.json");
+                return Some(Path::new(dir).join("models.json"));
             }
         }
     }
-    home_dir().join(".workbuddy").join("models.json")
+    dirs::home_dir().map(|home| home.join(".workbuddy").join("models.json"))
 }
 
-fn home_dir() -> PathBuf {
-    std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."))
+/// Turn whatever the user typed into a stored path, or `None` for auto-detect.
+///
+/// `~` and `~/…` are expanded against the home directory because the field's
+/// placeholder promises it; everything else is taken as typed. A path that
+/// cannot be resolved (no home directory, bare `~`) falls back to auto-detect
+/// rather than storing a relative path that would write into the process CWD.
+pub fn normalize_client_path(input: &str) -> Option<PathBuf> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let expanded = match trimmed {
+        "~" => dirs::home_dir(),
+        _ => trimmed.strip_prefix("~/").map_or_else(
+            || Some(PathBuf::from(trimmed)),
+            |rest| dirs::home_dir().map(|home| home.join(rest)),
+        ),
+    };
+    expanded.filter(|p| p.is_absolute())
 }
 
 #[cfg(test)]
@@ -553,5 +577,44 @@ mod tests {
         let doc: Value = store::read_json(&path).unwrap().unwrap();
         assert_eq!(doc.as_array().unwrap().len(), 2);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn empty_client_path_means_auto_detect() {
+        assert_eq!(normalize_client_path(""), None);
+        assert_eq!(normalize_client_path("   "), None);
+    }
+
+    #[test]
+    fn tilde_expands_to_the_home_directory() {
+        let home = dirs::home_dir().expect("tests need a home directory");
+        assert_eq!(normalize_client_path("~"), Some(home.clone()));
+        assert_eq!(
+            normalize_client_path("~/.workbuddy/models.json"),
+            Some(home.join(".workbuddy").join("models.json"))
+        );
+    }
+
+    #[test]
+    fn absolute_paths_pass_through_verbatim() {
+        let p = if cfg!(windows) { r"C:\Users\me\.workbuddy\models.json" } else { "/tmp/m/models.json" };
+        assert_eq!(normalize_client_path(p), Some(PathBuf::from(p)));
+    }
+
+    #[test]
+    fn relative_paths_are_rejected_so_we_never_write_into_the_cwd() {
+        // A bare `Library/...` style relative path would land next to whatever
+        // directory the process happened to start in.
+        assert_eq!(normalize_client_path(".workbuddy/models.json"), None);
+        assert_eq!(normalize_client_path("models.json"), None);
+    }
+
+    #[test]
+    fn a_path_from_another_os_is_kept_but_not_resolved_here() {
+        // Config migrated from macOS onto Windows: the stored string is left
+        // alone (it is absolute on its own platform's terms), and callers rely
+        // on the existence check rather than silently rewriting it.
+        let mac = "/Users/someone/.workbuddy/models.json";
+        assert_eq!(normalize_client_path(mac), Some(PathBuf::from(mac)));
     }
 }
