@@ -1,9 +1,14 @@
 name: release
 
-# Pushing a tag is the whole release gesture: build on a clean runner, sign the
-# updater archive, publish the release, and write latest.json for the updater.
-# Local `tauri build` is not involved — it currently produces a broken
-# tauri_macros proc-macro on this machine, and the runner is reproducible.
+# Pushing a tag is the whole release gesture: build on clean runners, sign the
+# update archives, publish the release, and write one latest.json covering both
+# platforms.
+#
+# The jobs are split into build and publish on purpose. Both platforms must
+# succeed before anything is published, because the updater reports a missing
+# platform key as "already up to date" — a feed published without `windows-*`
+# would silently stop updating every Windows install instead of erroring
+# (ADR 0002). Build-then-publish makes a partial release impossible.
 
 on:
   push:
@@ -15,14 +20,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  macos:
-    runs-on: macos-15
-    permissions:
-      contents: write
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      notes: ${{ steps.notes.outputs.body }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Verify the tag matches the crate version
+        id: version
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME#v}"
@@ -31,6 +38,7 @@ jobs:
             echo "tag $GITHUB_REF_NAME does not match workspace version $version" >&2
             exit 1
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Extract release notes from CHANGELOG.md
         id: notes
@@ -52,6 +60,12 @@ jobs:
             echo 'NOTES_EOF'
           } >> "$GITHUB_OUTPUT"
 
+  build-macos:
+    needs: verify
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -62,20 +76,136 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
+          key: macos
 
-      - name: Install frontend dependencies
-        run: npm ci
+      - run: npm ci
 
-      - name: Build, sign, and publish
-        uses: tauri-apps/tauri-action@v0
+      - name: Build arm64 app, dmg, and signed updater archive
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --target aarch64-apple-darwin
+
+      - uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Sluice ${{ github.ref_name }}
-          releaseBody: ${{ steps.notes.outputs.body }}
-          releaseDraft: false
-          prerelease: false
-          args: --target aarch64-apple-darwin
+          name: macos-bundle
+          if-no-files-found: error
+          path: |
+            target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
+            target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+            target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+
+  build-windows:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          key: windows
+
+      - run: npm ci
+
+      # Tauri's Windows bundler cannot cross-compile: NSIS and the resource
+      # compiler need a real Windows host (design §7.2).
+      - name: Build NSIS installer and signed updater archive
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --target x86_64-pc-windows-msvc
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-bundle
+          if-no-files-found: error
+          path: |
+            target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+            target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sig
+
+  publish:
+    needs: [verify, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-bundle
+          path: artifacts/macos
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-bundle
+          path: artifacts/windows
+
+      - name: Assemble latest.json
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          TAG: ${{ github.ref_name }}
+          NOTES: ${{ needs.verify.outputs.notes }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime, json, os, pathlib
+
+          tag = os.environ["TAG"]
+          version = os.environ["VERSION"]
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}"
+
+          # The `.sig` file holds the raw base64 minisign signature, which is
+          # exactly what the updater expects in `signature`.
+          def sig(path):
+              return pathlib.Path(path).read_text().strip()
+
+          mac = next(pathlib.Path("artifacts/macos").rglob("*.app.tar.gz"))
+          mac_sig = next(pathlib.Path("artifacts/macos").rglob("*.app.tar.gz.sig"))
+          win = next(pathlib.Path("artifacts/windows").rglob("*-setup.exe"))
+          win_sig = next(pathlib.Path("artifacts/windows").rglob("*-setup.exe.sig"))
+
+          # Publish both the bare `{os}-{arch}` key and the installer-specific
+          # one; the updater tries the specific key first.
+          platforms = {
+              "darwin-aarch64": {"signature": sig(mac_sig), "url": f"{base}/{mac.name}"},
+              "darwin-aarch64-app": {"signature": sig(mac_sig), "url": f"{base}/{mac.name}"},
+              "windows-x86_64": {"signature": sig(win_sig), "url": f"{base}/{win.name}"},
+              "windows-x86_64-nsis": {"signature": sig(win_sig), "url": f"{base}/{win.name}"},
+          }
+
+          doc = {
+              "version": version,
+              "notes": os.environ["NOTES"],
+              "pub_date": datetime.datetime.now(datetime.timezone.utc)
+                  .strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+              "platforms": platforms,
+          }
+          pathlib.Path("artifacts/latest.json").write_text(json.dumps(doc, indent=2) + "\n")
+          pathlib.Path("artifacts/notes.md").write_text(os.environ["NOTES"])
+          print(json.dumps(doc, indent=2))
+          PY
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Sluice $GITHUB_REF_NAME" \
+            --notes-file artifacts/notes.md \
+            --verify-tag \
+            artifacts/latest.json \
+            artifacts/macos/*.app.tar.gz \
+            artifacts/macos/*.app.tar.gz.sig \
+            artifacts/macos/*.dmg \
+            artifacts/windows/*-setup.exe \
+            artifacts/windows/*-setup.exe.sig

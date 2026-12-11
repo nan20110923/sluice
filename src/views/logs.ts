@@ -116,7 +116,19 @@ export function mount(root: HTMLElement): void {
   });
 
   root.querySelector<HTMLButtonElement>('#lg-export')!.addEventListener('click', async () => {
-    const path = '~/Library/Application Support/Sluice/logs/export.jsonl';
+    // Ask the backend where the log directory actually is: hardcoding a path
+    // here produced a literal `~` folder in the working directory.
+    let path = '';
+    try {
+      const paths = await api.appPaths();
+      path = paths.logs ? `${paths.logs}/export.jsonl` : '';
+    } catch {
+      path = '';
+    }
+    if (!path) {
+      toast('无法确定日志目录', { kind: 'err', ttl: 5000 });
+      return;
+    }
     try {
       const count = await api.exportLogs(path);
       toast(`已导出 ${count} 条到 ${path}`, { kind: 'ok', ttl: 6000 });

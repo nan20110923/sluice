@@ -1,7 +1,13 @@
 //! Sluice desktop shell: proxy control, tray, and configuration UI.
 
+// No console window on Windows: this is a tray app, not a command-line tool.
+// Fatal startup errors therefore go through `fatal::report`, which raises a
+// native dialog instead of printing into a console that does not exist.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod autostart;
 mod commands;
+mod fatal;
 mod state;
 mod tray;
 mod update;
@@ -11,20 +17,49 @@ use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 use state::{AppConfig, AppState};
 
+/// Set once, the first time the window is hidden on Windows.
+#[cfg(windows)]
+static CLOSE_HINT_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
+    // GUI builds log to a file: under `windows_subsystem = "windows"` there is
+    // no stdout, and a stored log is the only way to diagnose a user's problem.
+    // The CLI keeps stdout — two consumers, one subscriber definition.
+    let file_layer = fatal::log_file().and_then(|path| {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .ok()
+    });
+
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+
+    match file_layer {
+        Some(file) => tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(std::sync::Mutex::new(file))
+            .with_ansi(false)
+            .init(),
+        None => tracing_subscriber::fmt().with_env_filter(filter).init(),
+    }
 
     let hidden = std::env::args().any(|a| a == "--hidden");
 
     let app_state = match AppState::load() {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("failed to load application state: {e}");
+            fatal::report(
+                "无法读取配置或创建数据目录。",
+                &format!(
+                    "{e}\n\n日志：{}",
+                    fatal::log_file().map(|p| p.display().to_string()).unwrap_or_default()
+                ),
+            );
             std::process::exit(1);
         }
     };
@@ -39,7 +74,7 @@ fn main() {
         let _ = app_state.update_config(boot);
     }
 
-    // Repair the LaunchAgent if the app moved since it was enabled.
+    // Repair the autostart entry if the app moved since it was enabled.
     let cfg = app_state.config();
     if cfg.autostart {
         if let Err(e) = autostart::enable() {
@@ -120,14 +155,9 @@ fn main() {
             tray::install(app.handle())?;
 
             // Repair the client's models.json when it drifts (design Q17).
-            {
-                let handle = app.handle().clone();
-                let path = {
-                    let st = handle.state::<AppState>();
-                    st.config().client_path()
-                };
-                watcher::spawn(handle, path);
-            }
+            // The thread re-resolves the path itself, so changing it in Settings
+            // takes effect without a restart.
+            watcher::spawn(app.handle().clone());
 
             if should_autostart_proxy {
                 let handle = app.handle().clone();
@@ -165,6 +195,18 @@ fn main() {
             // Closing hides; quitting is explicit (design Q15).
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+
+                // On Windows the window is the only visible surface and the
+                // tray icon may be collapsed into the overflow area, so "the
+                // window vanished" reads as a crash. Explain it before hiding,
+                // once per launch; after that the tray tooltip carries it.
+                #[cfg(windows)]
+                if !CLOSE_HINT_SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    let _ = window.emit("close-hint", ());
+                    // Let the toast paint before the window disappears.
+                    std::thread::sleep(std::time::Duration::from_millis(1200));
+                }
+
                 let _ = window.hide();
             }
         })
@@ -180,6 +222,10 @@ fn main() {
         // With a Dock icon, clicking it must bring the hidden window back.
         // Closing the window only hides it (see on_window_event above), so
         // without this the Dock icon would look broken.
+        //
+        // `Reopen` exists only on macOS; Tauri gates the variant, so an
+        // ungated match arm is a compile error on Windows.
+        #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             if let Some(window) = app_handle.get_webview_window("main") {
                 let _ = window.unminimize();

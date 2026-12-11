@@ -21,6 +21,12 @@ The value Sluice derives and injects into the session header. It is either a
 content hash, a fixed value, or the client's own value passed through.
 _Avoid_: Conversation, thread
 
+**Client path**:
+Where the client's `models.json` lives. It is either auto-detected per platform
+from the user's home directory or set by the user; Sluice never guesses a path
+from another OS.
+_Avoid_: Config location, sync target
+
 **Managed entry**:
 A `models.json` row Sluice owns and may rewrite. Ownership is decided by
 `vendor: Sluice` plus a loopback URL; every other row is untouchable.
@@ -35,14 +41,35 @@ the proxy forwards upstream.
 _Avoid_: Model title, display name (those are upstream facts, not this field)
 
 **Update archive**:
-The signed `.app.tar.gz` the updater downloads and installs in place. It is a
-distribution artifact, not a user-facing download.
+The signed installer the updater fetches for the running platform: a
+`.app.tar.gz` on macOS, an NSIS `.exe` on Windows. It is a distribution
+artifact, not the user-facing download.
 _Avoid_: Installer, package, DMG
 
 **Release feed**:
 The `latest.json` published with each GitHub Release. It names the available
-version, the notes, and the update archive for the running platform.
+version and the notes, and files one update archive per platform key, so a
+single feed serves every OS.
 _Avoid_: Update server, endpoint
+
+**Platform key**:
+The `{os}-{arch}` name a release feed files an update archive under, such as
+`darwin-aarch64` or `windows-x86_64`. A client reads only its own key, and a
+missing key is reported as "already up to date" rather than as an error, so
+every release must publish every platform.
+_Avoid_: Target, triple, channel
+
+**Autostart**:
+The switch that starts Sluice hidden at login. What it guarantees differs by
+platform: macOS also respawns it after a crash, while Windows launches it once
+and leaves it down if it dies.
+_Avoid_: Login item, startup entry, daemon
+
+**Data directory**:
+The single private folder Sluice owns for its own state — config, logs,
+backups. It lives under each platform's per-user local location and is never a
+roamed or synced folder, because the config holds upstream keys in plaintext.
+_Avoid_: AppData, install directory, support folder
 
 **Signing key**:
 The minisign keypair that signs update archives. The private half never leaves

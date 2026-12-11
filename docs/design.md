@@ -166,8 +166,8 @@ POST https://opencode.ai/inference/go/v1/chat/completions
 | 版本 | 内容 |
 |---|---|
 | v0.2（已完成） | **应用内更新（GitHub Releases + minisign）**、多上游、模型同步、日志、自启 |
-| v0.3 | 系统钥匙串存储密钥、请求详情面板（默认脱敏）、Windows 构建、Windows 托盘/注册表自启 |
-| v0.4 | 通用预设编辑器（任意服务 + 任意头规则）、用量统计、签名与公证、公开分发 |
+| v0.3 | **Windows 桌面版**（见 [ADR 0002](adr/0002-windows-port.md)）；系统钥匙串存储密钥推迟 |
+| v0.4 | 系统钥匙串存储密钥、请求详情面板（默认脱敏）、通用预设编辑器（任意服务 + 任意头规则）、用量统计、签名与公证、公开分发 |
 
 ---
 
@@ -642,9 +642,24 @@ LaunchAgent 机制本身不要求代码签名（Apple 只要求属主正确、�
 - 在 `setup` 中检查 `std::env::args()` 是否含 `--hidden`；不含则 `show()` + `set_focus()`。
 - 等价替代：主窗口 `"create": false`，按需用 `WebviewWindowBuilder` 创建。
 
-### 7.2 Windows（v0.2，不在 v0.1 范围）
+### 7.2 Windows（v0.3）
 
-注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`；托盘；`%APPDATA%\Sluice\`；WebView2；**必须在 Windows 上构建**。Windows 无 launchd 等价保活，崩溃拉起需任务计划程序或接受不保活。
+与 macOS 同 tag、同版本号、同一份 `latest.json`；Windows 产物为 NSIS
+`-setup.exe`（`installMode: currentUser`，安装与后续更新均不需要管理员）。
+详见 [ADR 0002](adr/0002-windows-port.md)。
+
+| 项 | Windows 实现 |
+|---|---|
+| 数据目录 | `%LOCALAPPDATA%\Sluice`（不漫游：`config.json` 含明文 key） |
+| 客户端路径 | `%USERPROFILE%\.workbuddy\models.json`（WorkBuddy 自身解析链与平台无关） |
+| 自启 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，`--hidden` 启动；**不做崩溃拉起** |
+| 窗口 | 系统标题栏，无自绘拖动区 |
+| 托盘 | 彩色图标（`icon.png` 派生），关窗隐藏 + 首次一次性提示 |
+| 更新 | 下载后直接拉起安装器并退出，由 NSIS `/R` 复发；不经过 macOS 的 `Ready` 阶段 |
+| 前置 | WebView2（Win10 1809+ / Win11，x64） |
+
+**必须在 Windows 上构建**：Tauri 的 Windows 打包不能交叉编译，CI 用
+`windows-latest`。Windows 无 launchd 等价保活，也不打算用任务计划程序模拟。
 
 ---
 
@@ -654,7 +669,12 @@ LaunchAgent 机制本身不要求代码签名（Apple 只要求属主正确、�
 |---|---|---|
 | macOS（CI） | tag `v*` 触发 `.github/workflows/release.yml` | `.app` + `.dmg` + `.app.tar.gz` + `.sig` + `latest.json` |
 | macOS（本机） | `cargo tauri build` | `.app` + `.dmg` + `.app.tar.gz` + `.sig` |
-| Windows（v0.3） | `cargo tauri build` | `.msi` + `.exe` |
+| Windows（v0.3，CI） | 同一 tag，`windows-latest` job | `-setup.exe` + `.sig`，并入同一份 `latest.json` |
+
+Windows 的 `latest.json` 平台键为 `windows-x86_64` / `windows-x86_64-nsis`；
+`tauri-action` 会读回已有 `platforms` 映射再合并，因此不需要自写合并脚本。
+**两个 job 都成功才发布**：缺 `windows-*` 键时更新器报「已是最新」而非报错，
+静默断更比阻断发布更糟（见 [ADR 0002](adr/0002-windows-port.md)）。
 
 v0.2 定位自用 + 小范围内部分发：
 
@@ -741,6 +761,7 @@ v0.2 定位自用 + 小范围内部分发：
 | R2 | 上游对非官方客户端限流/封禁 | 服务不可用 | 诚实 UA；不伪装；文档明示合规边界 |
 | R3 | 用户违反上游条款 | 账号风险 | 关于页与 README 明示责任边界 |
 | R4 | macOS 未签名无法打开 | 体验受损 | 首次打开图文说明；建议拖入 /Applications |
+| R4b | Windows 未做 Authenticode，SmartScreen 拦截首次运行 | 体验受损 | 与 R4 同构：更新链靠 minisign，不受影响；文档写明「更多信息 → 仍要运行」 |
 | R5 | 托管条目被外部改写或删除 | 客户端模型列表异常 | 漂移自动修复 + 写回上限；超限暂停并提示。**已核实 WorkBuddy 本身不会丢弃外部条目**（§1.3），此风险实际来自手工编辑与其他工具 |
 | R5b | 客户端加密 `apiKey` 字段 | 与 Sluice 互相覆盖导致抖动 | 检测到加密形态即跳过 `apiKey`，只更新其他字段 |
 | R6 | 本机恶意进程读取 `models.json` 的本地令牌 | 额度被借用 | 令牌可撤销、仅回环、Host 校验；明确不防御本机恶意进程 |
@@ -752,7 +773,6 @@ v0.2 定位自用 + 小范围内部分发：
 
 1. 应用图标与视觉风格。
 2. 公开发布时间表、签名证书与许可证。
-3. Windows 版本排期。
 
 v0.1 设计稿中的四个待确认问题已全部关闭：多上游（v0.1 做）、钥匙串（v0.2）、请求体日志（不做）、命名（Sluice）。
 

@@ -209,7 +209,17 @@ fn describe(err: impl std::fmt::Display) -> String {
     err.to_string()
 }
 
-/// Download the pending archive and swap it into place. Does not restart.
+/// Download the pending archive and install it.
+///
+/// The platforms differ in what "installed" means, and the state machine has to
+/// follow, not paper over it:
+///
+/// * **macOS** swaps the bundle in place and returns; the process keeps running
+///   and the UI shows `Ready` until the user presses restart.
+/// * **Windows** runs the NSIS installer and then calls `exit(0)` from inside
+///   `download_and_install`. The `Ok(())` arm is therefore unreachable there,
+///   and a `Ready` state would never be seen. The proxy is stopped before the
+///   handoff so in-flight SSE drains and the installer can replace the binary.
 pub async fn install(app: &AppHandle) -> Result<UpdateStatus, String> {
     let manager = app.state::<UpdateManager>();
     let auto = app
@@ -232,6 +242,13 @@ pub async fn install(app: &AppHandle) -> Result<UpdateStatus, String> {
         i.error = None;
     });
     emit_status(app);
+
+    // Stop the listener before the installer runs: on Windows the process is
+    // terminated from inside the install, and a bound port would outlive it.
+    #[cfg(windows)]
+    if let Some(state) = app.try_state::<AppState>() {
+        let _ = state.stop();
+    }
 
     let app_for_progress = app.clone();
     let mut last_pct: i64 = -1;

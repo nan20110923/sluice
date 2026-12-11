@@ -150,6 +150,88 @@ TAURI_CONFIG='{"identifier":"com.longpp.sluice.rehearsal","plugins":{"updater":{
 
 ---
 
+## Windows 验收
+
+Windows 打包无法交叉编译，CI 只保证它**编得过**（见 `.github/workflows/ci.yml`）。
+下面这些行为只能在 Windows 实机上确认，按顺序做。
+
+### 前置
+
+- Windows 10 1809+ 或 Windows 11，x64。
+- 从 CI 产物取 `Sluice_x.y.z_x64-setup.exe` 与 `latest.json`。
+
+### 安装与首次运行
+
+| 步骤 | 期望 |
+|---|---|
+| 双击 `-setup.exe` | 装进用户目录，**不弹 UAC**；开始菜单出现 Sluice |
+| 首次启动 | SmartScreen 可能拦截一次 → 「更多信息」→「仍要运行」（无 Authenticode，见 ADR 0002） |
+| 主窗口 | **有系统标题栏**，rail 顶部无 42px 空白带 |
+| 拖动窗口 | 系统标题栏可拖动；贴边/双击最大化/Snap Layouts 正常 |
+| 快捷键 | 设置页与快捷键表显示 `Ctrl`，不是 `⌘`；`Ctrl+1–4`、`Ctrl+K`、`Ctrl+/` 生效 |
+| 字体 | 中文与数字不糊；等宽部分（地址、端口、路径）是 Cascadia/Consolas |
+
+### 数据与自启
+
+| 步骤 | 期望 |
+|---|---|
+| `%LOCALAPPDATA%\Sluice\` | 有 `config.json`、`logs\`、`backups\`；**`%APPDATA%` 下没有** |
+| 打开自启开关 | `reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 出现 `Sluice`，值带 `--hidden` |
+| 自启文案 | 写「登录时静默启动（崩溃后不会自动拉起）」，不承诺保活 |
+| 注销后登录 | Sluice 隐藏启动，**只有托盘图标，无窗口、无控制台黑窗** |
+| 关掉自启开关 | 注册表值消失 |
+
+### 托盘与关窗
+
+| 步骤 | 期望 |
+|---|---|
+| 托盘图标（深色任务栏） | 青绿标记清晰可辨，不是黑块 |
+| 右键托盘 | 菜单有「打开 / 启动代理 / 同步 / 上游列表 / 退出」 |
+| 点窗口 × | 窗口隐藏；**首次**有 toast「Sluice 仍在运行，代理未中断」 |
+| 再点 × | 直接隐藏，无 toast |
+| 托盘「打开」 | 窗口回来，代理状态不变 |
+| 托盘「退出」 | 进程结束，代理停止 |
+
+### 代理与客户端同步
+
+| 步骤 | 期望 |
+|---|---|
+| 启动代理 | 日志显示 `listening 127.0.0.1:<port>` |
+| 客户端对话一轮 | WorkBuddy 正常返回；日志有 2xx 行 |
+| `%USERPROFILE%\.workbuddy\models.json` | 出现 `vendor: Sluice` 条目，URL 指向回环 |
+| 手动删掉一条托管条目 | 5 秒内自动补回 |
+| 设置里改客户端路径 | 立即生效，无需重启（watcher 会重绑） |
+| 日志页导出 | 写到 `%LOCALAPPDATA%\Sluice\logs\export.jsonl`，**不产生名为 `~` 的目录** |
+
+### 网络
+
+| 步骤 | 期望 |
+|---|---|
+| 「跟随系统」+ 系统代理开启 | 上游请求走系统代理（不是只看 `HTTP(S)_PROXY`） |
+| 「直连」 | 绕过代理，上游直连 |
+| 网络模式三段控件 | 只有「跟随系统 / 直连」，没有「自定义」 |
+
+### 更新（最后做）
+
+应用内更新在三平台里 Windows 最特殊：进程会在安装阶段被 `exit(0)`，随后由 NSIS `/R` 拉起。
+
+| 步骤 | 期望 |
+|---|---|
+| 装旧版（如 0.2.0），指向内部 feed 或 prerelease | 启动数秒后设置页出现「发现 vX.Y.Z」 |
+| 允许状态下的按钮 | **只有「下载并安装」**，没有「重启并完成」 |
+| 按「下载并安装」 | 下载完成后应用退出，安装程序运行，新版本自动打开 |
+| 更新后 | 版本号已变；`%LOCALAPPDATA%\Sluice` 配置与日志保留；自启注册表值重新指向新路径 |
+| 断网重试 | 卡片显示「检查失败」+ 错误，应用不退出 |
+
+### 失败路径
+
+| 步骤 | 期望 |
+|---|---|
+| 把 `config.json` 改成非法 JSON 后启动 | 弹原生对话框「Sluice 无法启动」，含错误与日志路径；不是静默无反应 |
+| 把 `config.json` 的 `network_mode` 改成 `"custom"` | **正常启动**，UI 显示「跟随系统」（死枚举保留，见 ADR 0002） |
+
+---
+
 ## 已验证（自动化）
 
 | 项目 | 结果 |
@@ -176,7 +258,7 @@ TAURI_CONFIG='{"identifier":"com.longpp.sluice.rehearsal","plugins":{"updater":{
    - **若再次出现**：这是构建缓存被污染，不是配置或代码问题。`cargo clean -p tauri-macros` 后重试；仍失败再查磁盘与内存压力。
    - 现在 `npx tauri build` 能完整产出 `.app`、`.dmg`、`.app.tar.gz` 与 `.sig`。
 2. **导出日志不能选路径** — 固定写到日志目录。
-3. **设置页的「自定义网络代理」只有选项，没有输入框** — `custom` 模式尚未实现具体代理地址配置。
+3. **Windows 未做 Authenticode 签名** — SmartScreen 首次会拦一次；更新链仍靠 minisign，不受影响（ADR 0002）。
 4. **托盘菜单在外部状态变化时不刷新** — 从 GUI 或托盘自身触发的启停会重建菜单；但如果代理因其他原因状态变化（例如端口被抢占后失败），托盘标签可能滞后。
 5. **更新只发 arm64** — `latest.json` 按平台键区分，日后加 Intel 只需多一个 CI job。
 6. **0.1.0 无法自我更新** — 该版本没有更新器；必须手动装一次 0.2.0。

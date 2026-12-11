@@ -34,8 +34,13 @@ struct HealState {
     paused: Mutex<bool>,
 }
 
-/// Start a watcher thread for `path`. Returns immediately.
-pub fn spawn(app: AppHandle, path: PathBuf) {
+/// Start the watcher thread. Returns immediately.
+///
+/// The target path is re-resolved from the config on every event instead of
+/// being captured once, so changing it in Settings takes effect without a
+/// restart. The thread re-binds its notify watcher when the parent directory
+/// changes.
+pub fn spawn(app: AppHandle) {
     let heal = Arc::new(HealState {
         last_written: Mutex::new(None),
         writes: Mutex::new(Vec::new()),
@@ -43,43 +48,77 @@ pub fn spawn(app: AppHandle, path: PathBuf) {
     });
 
     std::thread::spawn(move || {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut watcher = match notify::recommended_watcher(move |res| {
-            let _ = tx.send(res);
-        }) {
-            Ok(w) => w,
-            Err(e) => {
-                tracing::warn!(error = %e, "could not start models.json watcher");
-                return;
-            }
-        };
+        let mut watching: Option<PathBuf> = None;
 
-        use notify::Watcher;
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if watcher
-            .watch(&path, notify::RecursiveMode::NonRecursive)
-            .is_err()
-        {
-            // The file may not exist yet; watch its directory instead.
-            if let Some(parent) = path.parent() {
-                let _ = watcher.watch(parent, notify::RecursiveMode::NonRecursive);
-            }
-        }
+        loop {
+            let Some(path) = resolve(&app) else {
+                // No client path: nothing to watch. Re-check later in case the
+                // user sets one.
+                std::thread::sleep(Duration::from_secs(10));
+                continue;
+            };
 
-        while let Ok(event) = rx.recv() {
-            if event.is_err() {
+            // Watch the parent directory rather than the file: the client
+            // replaces the file on save, and a file watch dies with the inode.
+            let Some(parent) = path.parent().map(Path::to_path_buf) else {
+                std::thread::sleep(Duration::from_secs(10));
+                continue;
+            };
+
+            if watching.as_ref() == Some(&path) {
+                std::thread::sleep(Duration::from_secs(10));
                 continue;
             }
 
-            // Coalesce bursts of events.
-            std::thread::sleep(DEBOUNCE);
-            while rx.try_recv().is_ok() {}
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut watcher = match notify::recommended_watcher(move |res| {
+                let _ = tx.send(res);
+            }) {
+                Ok(w) => w,
+                Err(e) => {
+                    tracing::warn!(error = %e, "could not start models.json watcher");
+                    std::thread::sleep(Duration::from_secs(10));
+                    continue;
+                }
+            };
 
-            handle_change(&app, &path, &heal);
+            use notify::Watcher;
+            if let Err(e) = watcher.watch(&parent, notify::RecursiveMode::NonRecursive) {
+                // The directory may not exist yet. Retry rather than creating it:
+                // a wrong path must not leave a stray tree on disk.
+                tracing::debug!(error = %e, dir = %parent.display(), "client dir not watchable yet");
+                std::thread::sleep(Duration::from_secs(5));
+                continue;
+            }
+
+            watching = Some(path);
+
+            while let Ok(event) = rx.recv() {
+                if event.is_err() {
+                    continue;
+                }
+
+                // Coalesce bursts of events.
+                std::thread::sleep(DEBOUNCE);
+                while rx.try_recv().is_ok() {}
+
+                let Some(current) = resolve(&app) else {
+                    break;
+                };
+                if current != *watching.as_ref().unwrap() {
+                    // Path changed in Settings: drop this watcher and re-bind.
+                    break;
+                }
+
+                handle_change(&app, &current, &heal);
+            }
         }
     });
+}
+
+/// The client path the config resolves to right now.
+fn resolve(app: &AppHandle) -> Option<PathBuf> {
+    app.try_state::<AppState>().and_then(|s| s.config().client_path())
 }
 
 fn handle_change(app: &AppHandle, path: &Path, heal: &HealState) {

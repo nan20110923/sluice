@@ -6,6 +6,50 @@ is what the in-app update card shows — so keep entries user-facing.
 
 ## Unreleased
 
+Sluice now builds and runs on Windows, from the same tag and the same release feed as
+the macOS build. The proxy itself was already portable; what kept it macOS-only was the
+shell around it — paths, autostart, tray artwork and the update flow.
+
+- **Windows desktop app.** NSIS installer, per-user install, no administrator prompt
+  and none on later updates. Windows 10 1809+ and Windows 11, x64.
+- **Paths follow the platform.** App data lives in `%LOCALAPPDATA%\Sluice` on Windows
+  (deliberately not the roamed `%APPDATA%`, since `config.json` holds keys in plaintext),
+  and the client's `models.json` is found at `%USERPROFILE%\.workbuddy\models.json` —
+  WorkBuddy resolves that the same way on both platforms, so there is no Windows-specific
+  branch to drift.
+- **Autostart, honestly.** Windows gets a per-user `Run` entry: it starts at login and
+  does **not** come back after a crash, which the switch now says. macOS keeps its
+  LaunchAgent and its crash respawn.
+- **Updates on Windows close the app to install.** The installer replaces the binary and
+  reopens the new version; there is no "installed, waiting for restart" step, because the
+  process is gone by then. The proxy stops before the handoff so in-flight streams drain.
+- **Closing the window explains itself once.** On Windows the window hides to the tray;
+  the first time, a toast says the proxy is still running.
+- **Native title bar on Windows.** Snap Layouts, edge resizing and the system menu all
+  behave, rather than a hand-drawn imitation of them.
+- **Colour tray icon on Windows**, drawn at 16–256px. The macOS monochrome template is
+  invisible on a dark taskbar, so each platform gets the artwork it needs.
+- **A failed start opens a dialog.** Windows has no console, so a bad config used to look
+  like nothing happening at all; it now names the error and the log path. Runtime logs
+  also go to `logs/sluice.log` on both platforms.
+
+Fixes that apply to both platforms:
+
+- **"Follow the system" now reads the system proxy.** The setting claimed to use the OS
+  proxy configuration but only ever read `HTTP(S)_PROXY`; it now uses real system
+  settings. TLS also trusts the OS certificate store, so corporate interception works.
+- **`localhost` and loopback upstreams still bypass the proxy**, so a shell with
+  `HTTP_PROXY` set cannot route local test traffic through a remote proxy.
+- **The fake "custom" network mode is gone from the UI.** It was selectable, did nothing,
+  and told you it was acting as "direct" when it was not. A config that already selected
+  it still loads, and reads as "follow the system".
+- **Log export no longer writes into a literal `~` folder.** The path is asked from the
+  backend instead of being hardcoded.
+- **Changing the client path takes effect immediately.** The drift watcher re-binds to
+  the new file instead of watching the old one until restart.
+- **`~` in the client path field is expanded**, as the placeholder always promised, and a
+  relative path is refused rather than written into the working directory.
+
 Colour now carries meaning consistently: the same red means the same thing wherever it
 appears, and states that used to be plain grey text say themselves in a second channel.
 

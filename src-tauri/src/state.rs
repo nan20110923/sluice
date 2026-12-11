@@ -69,8 +69,13 @@ impl AppConfig {
         store::write_json(path, self).map_err(|e| e.to_string())
     }
 
-    pub fn client_path(&self) -> PathBuf {
-        self.client_models_path.clone().unwrap_or_else(client_sync::default_client_path)
+    /// The resolved client target, or `None` when the user never set a path and
+    /// the OS reports no home directory. Callers that need a path surface that
+    /// absence to the user instead of writing somewhere arbitrary.
+    pub fn client_path(&self) -> Option<PathBuf> {
+        self.client_models_path
+            .clone()
+            .or_else(client_sync::default_client_path)
     }
 
     pub fn active_profile(&self) -> Option<&Profile> {
@@ -124,11 +129,14 @@ pub struct StatusSnapshot {
 
 impl AppState {
     pub fn load() -> Result<Self, String> {
-        let config_path = paths::config_path();
+        let config_path = paths::config_path()
+            .ok_or_else(|| "the OS reports no local app-data directory".to_string())?;
+        let log_dir = paths::log_dir()
+            .ok_or_else(|| "the OS reports no local app-data directory".to_string())?;
         if let Some(dir) = config_path.parent() {
             store::ensure_private_dir(dir).map_err(|e| e.to_string())?;
         }
-        store::ensure_private_dir(&paths::log_dir()).map_err(|e| e.to_string())?;
+        store::ensure_private_dir(&log_dir).map_err(|e| e.to_string())?;
 
         let config = AppConfig::load(&config_path)?;
 
@@ -136,18 +144,15 @@ impl AppState {
         // startup sync and the drift watcher both resolve `selected_models`
         // through it, and without the cache those would silently write nothing.
         let cached_models = store::read_json::<Vec<sluice_core::models_api::DiscoveredModel>>(
-            &paths::app_data_dir().join("models-cache.json"),
+            &paths::app_data_dir()
+                .ok_or_else(|| "the OS reports no local app-data directory".to_string())?
+                .join("models-cache.json"),
         )
         .ok()
         .flatten()
         .unwrap_or_default();
 
-        let logs = LogBuffer::with_file(
-            1000,
-            paths::log_dir().join("proxy.log"),
-            2 * 1024 * 1024,
-            5,
-        );
+        let logs = LogBuffer::with_file(1000, log_dir.join("proxy.log"), 2 * 1024 * 1024, 5);
 
         Ok(Self {
             config_path,
@@ -188,7 +193,10 @@ impl AppState {
             active_profile: active.map(|p| p.id.clone()),
             active_profile_name: active.map(|p| p.name.clone()),
             token_prefix: cfg.token.chars().take(16).collect(),
-            models_json_path: cfg.client_path().display().to_string(),
+            models_json_path: cfg
+                .client_path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
             managed_count: managed,
             autostart: cfg.autostart,
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -287,7 +295,10 @@ impl AppState {
         let cfg = self.config();
         let models = self.models.lock().unwrap();
         let desired = cfg.desired_models(port, &models);
-        client_sync::sync(&cfg.client_path(), &desired).map_err(|e| e.to_string())
+        let path = cfg
+            .client_path()
+            .ok_or_else(|| "no client path: the OS reports no home directory".to_string())?;
+        client_sync::sync(&path, &desired).map_err(|e| e.to_string())
     }
 
     pub fn set_models(&self, models: Vec<DiscoveredModel>) {

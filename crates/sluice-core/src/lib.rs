@@ -20,26 +20,30 @@ pub use error::ProxyError;
 pub use session::{SessionOutcome, SessionSource};
 
 /// Directories owned by the application.
+///
+/// One private folder per platform's local (non-roamed) app-data location:
+/// `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows,
+/// `$XDG_DATA_HOME` elsewhere. The config holds upstream keys in plaintext, so
+/// this must never resolve to a synced or roamed folder — Windows' `%APPDATA%`
+/// is deliberately not used for that reason (ADR 0002).
 pub mod paths {
     use std::path::PathBuf;
 
-    pub fn app_data_dir() -> PathBuf {
-        home().join("Library").join("Application Support").join("Sluice")
+    /// `None` when the OS reports no home directory at all, which only happens
+    /// in a broken environment; callers surface it rather than guessing `.`.
+    pub fn app_data_dir() -> Option<PathBuf> {
+        dirs::data_local_dir().map(|d| d.join("Sluice"))
     }
 
-    pub fn config_path() -> PathBuf {
-        app_data_dir().join("config.json")
+    pub fn config_path() -> Option<PathBuf> {
+        app_data_dir().map(|d| d.join("config.json"))
     }
 
-    pub fn log_dir() -> PathBuf {
-        app_data_dir().join("logs")
+    pub fn log_dir() -> Option<PathBuf> {
+        app_data_dir().map(|d| d.join("logs"))
     }
 
-    pub fn backup_dir() -> PathBuf {
-        app_data_dir().join("backups")
-    }
-
-    fn home() -> PathBuf {
-        std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."))
+    pub fn backup_dir() -> Option<PathBuf> {
+        app_data_dir().map(|d| d.join("backups"))
     }
 }
