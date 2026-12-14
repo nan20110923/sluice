@@ -250,51 +250,110 @@ pub fn sync(path: &Path, desired: &[ManagedModel]) -> Result<SyncReport, StoreEr
     })
 }
 
-/// Detect managed entries that are missing or stale relative to `desired`.
+/// Detect managed entries that differ from `desired` in a way a sync would fix.
 ///
-/// Used by the watcher to decide whether a heal pass is needed.
+/// Used by the watcher to decide whether a heal pass is needed, and by the
+/// overview banner to explain what is off. Only differences `sync` would
+/// actually change are reported, because a banner the user cannot clear by
+/// pressing sync is worse than no banner at all.
 pub fn drift(path: &Path, desired: &[ManagedModel]) -> Result<Vec<DriftKind>, StoreError> {
-    let Some(original) = store::read_json::<Value>(path)? else {
-        return Ok(vec![DriftKind::Missing]);
-    };
-    let Some(existing) = as_model_array(original) else {
-        return Ok(vec![DriftKind::Unparseable]);
+    let existing = match store::read_json::<Value>(path) {
+        Ok(Some(doc)) => match as_model_array(doc) {
+            Some(arr) => arr,
+            None => return Ok(vec![DriftKind::Unparseable]),
+        },
+        // A file that does not exist yet is an empty document. Comparison then
+        // decides: with nothing selected that means "no drift", and with
+        // selections it means "missing" → the next sync creates the file.
+        Ok(None) => Vec::new(),
+        // A broken file has to reach the banner as "unparseable": that is the
+        // guard that stops us overwriting the user's models, so staying quiet
+        // about it would hide the one message that matters. A real read error
+        // (permissions, a directory in the way) stays an error.
+        Err(StoreError::Parse { .. }) => return Ok(vec![DriftKind::Unparseable]),
+        Err(e) => return Err(e),
     };
 
     let managed: Vec<&Value> = existing.iter().filter(|e| is_managed(e)).collect();
-    let mut kinds = Vec::new();
 
-    if !duplicate_ids(&existing).is_empty() {
-        kinds.push(DriftKind::Duplicates);
-    }
-
-    if managed.len() != desired.len() {
-        kinds.push(DriftKind::Missing);
-    }
+    let mut missing = false;
+    let mut stale_url = false;
+    let mut stale_fields = false;
 
     for model in desired {
         match managed
             .iter()
-            .find(|e| e.get("id").and_then(Value::as_str) == Some(&model.id))
+            .find(|e| e.get("id").and_then(Value::as_str) == Some(model.id.as_str()))
         {
-            None => {
-                if !kinds.contains(&DriftKind::Missing) {
-                    kinds.push(DriftKind::Missing);
-                }
-            }
+            None => missing = true,
             Some(entry) => {
-                if entry.get("url").and_then(Value::as_str) != Some(&model.url) {
-                    kinds.push(DriftKind::StaleUrl);
+                if entry.get("url").and_then(Value::as_str) != Some(model.url.as_str()) {
+                    stale_url = true;
                 }
-                if entry.get("maxInputTokens").and_then(Value::as_u64) != model.max_input_tokens {
-                    kinds.push(DriftKind::StaleFields);
+                if !fields_match(entry, model) {
+                    stale_fields = true;
                 }
             }
         }
     }
 
-    kinds.dedup();
+    // Managed entries nobody selected any more. Sync removes them, so they are
+    // drift — but they are *extra*, not missing, and the banner must say so.
+    let extra = managed.iter().any(|entry| {
+        let id = entry.get("id").and_then(Value::as_str).unwrap_or_default();
+        !desired.iter().any(|m| m.id == id)
+    });
+
+    // Fixed order: the banner reads labels in this sequence, and a kind must
+    // appear once no matter how many entries are affected.
+    let mut kinds = Vec::new();
+    if !duplicate_ids(&existing).is_empty() {
+        kinds.push(DriftKind::Duplicates);
+    }
+    if missing {
+        kinds.push(DriftKind::Missing);
+    }
+    if extra {
+        kinds.push(DriftKind::Extra);
+    }
+    if stale_url {
+        kinds.push(DriftKind::StaleUrl);
+    }
+    if stale_fields {
+        kinds.push(DriftKind::StaleFields);
+    }
     Ok(kinds)
+}
+
+/// Fields Sluice treats as its own contract with the client.
+///
+/// Deliberately excludes `disabled`, `name` and `tags`: the client exposes
+/// those as user-facing knobs, and rewriting them to our defaults would flip a
+/// switch the user just set on every heal pass. `apiKey` is excluded because
+/// the client may encode it, and unknown extras are ignored because the client
+/// is free to attach its own.
+const OWNED_FIELDS: [&str; 5] = [
+    "maxInputTokens",
+    "maxOutputTokens",
+    "supportsToolCall",
+    "supportsImages",
+    "supportsReasoning",
+];
+
+/// True when the fields Sluice owns on a managed entry still match `model`.
+///
+/// Compared against the same `to_json` a sync writes, so the two definitions
+/// cannot drift apart. `url` is checked separately — it is the one field the
+/// banner names.
+fn fields_match(entry: &Value, model: &ManagedModel) -> bool {
+    let fresh = model.to_json();
+    let fields_ok = OWNED_FIELDS.iter().all(|key| entry.get(*key) == fresh.get(*key));
+    // Only compare `reasoning` when we would write one; a stale leftover is
+    // removed by the next sync without needing a banner of its own.
+    let reasoning_ok = !model.supports_reasoning
+        || model.reasoning_efforts.is_empty()
+        || entry.get("reasoning") == fresh.get("reasoning");
+    fields_ok && reasoning_ok
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,6 +361,8 @@ pub enum DriftKind {
     Missing,
     StaleUrl,
     StaleFields,
+    /// A managed entry that is no longer selected; sync removes it.
+    Extra,
     Unparseable,
     /// An id appears more than once; Sluice will not resolve this on its own.
     Duplicates,
@@ -545,6 +606,187 @@ mod tests {
         let mut changed = model("a");
         changed.url = "http://127.0.0.1:9999/v1/chat/completions".into();
         assert!(drift(&path, &[changed]).unwrap().contains(&DriftKind::StaleUrl));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn nothing_selected_and_no_file_is_not_drift() {
+        // A machine that never selected a model — a fresh install, or a PC
+        // whose client was never given a custom model — has no models.json at
+        // all. Reporting `missing` there raises a banner that no sync can
+        // clear, because the correct sync writes nothing.
+        let dir = tempdir();
+        let path = dir.join("models.json");
+        assert!(drift(&path, &[]).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn nothing_selected_with_a_missing_file_stays_quiet_after_sync() {
+        // The banner must be clearable: whatever drift reports, a sync has to
+        // resolve it. This is the end-to-end version of the case above.
+        let dir = tempdir();
+        let path = dir.join("models.json");
+        let kinds = drift(&path, &[]).unwrap();
+        let report = sync(&path, &[]).unwrap();
+        assert!(kinds.is_empty(), "banner would show with nothing to fix");
+        assert!(report.unchanged);
+        assert!(!path.exists(), "an empty selection must not create the file");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn foreign_entries_alone_are_not_drift() {
+        // The client's own models are not ours to police: a user with five
+        // custom models and nothing selected must not see a warning.
+        let dir = tempdir();
+        let path = dir.join("models.json");
+        write(
+            &path,
+            &json!([
+                {"id": "theirs", "vendor": "Custom", "url": "https://other.example/v1"},
+                {"id": "legacy", "vendor": "OpenCode Go", "url": "http://127.0.0.1:8919/x"}
+            ]),
+        );
+        assert!(drift(&path, &[]).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn unselecting_a_model_reports_extra_not_missing() {
+        let dir = tempdir();
+        let path = dir.join("models.json");
+        sync(&path, &[model("a"), model("b")]).unwrap();
+
+        let kinds = drift(&path, &[model("a")]).unwrap();
+        assert_eq!(kinds, vec![DriftKind::Extra], "b is still managed but not selected");
+
+        // And the banner is clearable: the same sync removes it.
+        sync(&path, &[model("a")]).unwrap();
+        assert!(drift(&path, &[model("a")]).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn drift_reports_each_kind_once_however_many_entries_are_affected() {
+        // Two entries go missing at once; the banner lists the kind, not a
+        // count, so the enum must not repeat.
+        let dir = tempdir();
+        let path = dir.join("models.json");
+        sync(&path, &[model("a"), model("b")]).unwrap();
+        write(&path, &json!([]));
+
+        assert_eq!(drift(&path, &[model("a"), model("b")]).unwrap(), vec![DriftKind::Missing]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_missing_file_with_selections_is_missing_and_sync_creates_it() {
+        // The other half of the "no file" case: a machine that *has* selections
+        // but no file yet must get one. Reporting nothing here would leave the
+        // client unconfigured forever.
+        let dir = tempdir();
+        let path = dir.join("models.json");
+
+        assert_eq!(drift(&path, &[model("a")]).unwrap(), vec![DriftKind::Missing]);
+        sync(&path, &[model("a")]).unwrap();
+        assert!(path.exists(), "sync must create the file it reported as missing");
+        assert!(drift(&path, &[model("a")]).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_corrupt_file_is_reported_as_unparseable_not_an_error() {
+        // The banner's one safety message. Returning Err here would make the
+        // frontend clear the banner and hide the fact that we refuse to write.
+        let dir = tempdir();
+        let path = dir.join("models.json");
+        std::fs::write(&path, "{ broken").unwrap();
+        assert_eq!(drift(&path, &[model("a")]).unwrap(), vec![DriftKind::Unparseable]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn client_added_fields_are_not_drift() {
+        // The client normalises entries on read (`disabled`, `tags`) and may
+        // attach its own keys. A sync preserves none of them eagerly, but it
+        // must not call them stale either: otherwise every save by the client
+        // would trigger a heal pass that changes nothing, forever.
+        let dir = tempdir();
+        let path = dir.join("models.json");
+        sync(&path, &[model("a")]).unwrap();
+
+        let mut doc: Value = store::read_json(&path).unwrap().unwrap();
+        doc[0]["disabled"] = json!(true);
+        doc[0]["tags"] = json!(["custom", "client-added"]);
+        doc[0]["someFutureField"] = json!({"nested": 1});
+        write(&path, &doc);
+
+        assert!(drift(&path, &[model("a")]).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn capability_changes_are_stale_fields() {
+        let dir = tempdir();
+        let path = dir.join("models.json");
+        sync(&path, &[model("a")]).unwrap();
+
+        let mut changed = model("a");
+        changed.supports_reasoning = false;
+        changed.reasoning_efforts.clear();
+        assert_eq!(drift(&path, &[changed]).unwrap(), vec![DriftKind::StaleFields]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_client_encoded_api_key_is_not_drift() {
+        // The client may encrypt apiKey; a sync leaves it alone by design, so
+        // drift must not report a difference it will never fix.
+        let dir = tempdir();
+        let path = dir.join("models.json");
+        sync(&path, &[model("a")]).unwrap();
+
+        let mut doc: Value = store::read_json(&path).unwrap().unwrap();
+        doc[0]["apiKey"] = json!({"__vault": "ciphertext"});
+        write(&path, &doc);
+
+        assert!(drift(&path, &[model("a")]).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_drift_report_is_cleared_by_the_sync_it_suggests() {
+        // The invariant behind the banner: every kind we report is something a
+        // sync actually repairs. Catches a future kind being added to the
+        // detector but not to the writer.
+        let dir = tempdir();
+        let path = dir.join("models.json");
+        let wanted = vec![model("a")];
+
+        // Each case starts drifted under `wanted` in a different way: absent,
+        // empty, a stale managed entry, and one too many.
+        let cases = vec![
+            json!(null),
+            json!([]),
+            json!([{"id": "gone", "vendor": "Sluice", "url": "http://127.0.0.1:1/x"}]),
+            json!([model("a").to_json(), model("b").to_json()]),
+        ];
+
+        for before in cases {
+            if before.is_null() {
+                std::fs::remove_file(&path).ok();
+            } else {
+                write(&path, &before);
+            }
+            let kinds = drift(&path, &wanted).unwrap();
+            assert!(!kinds.is_empty(), "case {before} should start drifted");
+            sync(&path, &wanted).unwrap();
+            assert!(
+                drift(&path, &wanted).unwrap().is_empty(),
+                "sync left drift behind after reporting {kinds:?} for {before}"
+            );
+        }
         std::fs::remove_dir_all(dir).ok();
     }
 

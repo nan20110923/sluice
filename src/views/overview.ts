@@ -333,6 +333,7 @@ async function refreshBanner(status?: StatusSnapshot): Promise<void> {
     // Backend kinds are words from the sync engine, not for people to read.
     const DRIFT_LABELS: Record<string, string> = {
       missing: '条目缺失',
+      extra: '条目多余',
       stale_url: '地址过期',
       stale_fields: '字段过期',
     };

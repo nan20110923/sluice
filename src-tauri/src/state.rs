@@ -292,13 +292,37 @@ impl AppState {
 
     /// Apply the desired managed entries to the client's `models.json`.
     pub fn sync_client(&self, port: u16) -> Result<client_sync::SyncReport, String> {
+        let (path, desired) = self.resolve_client_sync(port)?;
+        client_sync::sync(&path, &desired).map_err(|e| e.to_string())
+    }
+
+    /// The target path and the entries a sync should produce, or an error when
+    /// writing would be wrong.
+    ///
+    /// Refuses when models are selected but none of them resolve locally:
+    /// `desired` comes from the selected ids intersected with the cached model
+    /// list, so an empty cache looks exactly like "the user unselected
+    /// everything" and a sync would delete entries that are still wanted.
+    /// Kept in one place so the watcher and the UI command cannot disagree
+    /// about when writing is safe.
+    pub fn resolve_client_sync(
+        &self,
+        port: u16,
+    ) -> Result<(std::path::PathBuf, Vec<ManagedModel>), String> {
         let cfg = self.config();
+        let selected = cfg
+            .active_profile()
+            .map(|p| p.selected_models.len())
+            .unwrap_or(0);
         let models = self.models.lock().unwrap();
         let desired = cfg.desired_models(port, &models);
+        if desired.is_empty() && selected > 0 {
+            return Err("已勾选的模型还没有本地元数据，请先在「上游」页从上游拉取，再同步".into());
+        }
         let path = cfg
             .client_path()
             .ok_or_else(|| "no client path: the OS reports no home directory".to_string())?;
-        client_sync::sync(&path, &desired).map_err(|e| e.to_string())
+        Ok((path, desired))
     }
 
     pub fn set_models(&self, models: Vec<DiscoveredModel>) {
