@@ -29,6 +29,10 @@ const bundle = fs.readFileSync(path.join(dist, 'assets', asset), 'utf8');
 
 const calls = [];
 let powerOn = true;
+
+// The overview banner is driven by this, so tests can change what the backend
+// reports mid-run and re-render.
+let driftKinds = ['duplicates'];
 const status = {
   running: true,
   port: 8800,
@@ -96,7 +100,10 @@ const responses = {
     autostart: false,
   },
   list_profiles: [profile, { ...profile, id: 'other', name: 'Other Upstream' }],
-  check_client_drift: { kinds: ['duplicates'], path: '/Users/test/.workbuddy/models.json' },
+  check_client_drift: () => ({
+    kinds: driftKinds,
+    path: '/Users/test/.workbuddy/models.json',
+  }),
   load_cached_models: [
     {
       id: 'deepseek-v4.1-flash',
@@ -627,6 +634,32 @@ async function main() {
   doc.querySelector('.nav-item[data-view="overview"]').click();
   await wait(180);
   check('overview active again', doc.getElementById('view-overview').classList.contains('active'));
+
+  // The banner has to name each drift kind honestly, and each label has to be
+  // reachable: a kind the backend can report but the UI drops renders an empty
+  // banner that says "something changed" and nothing else.
+  for (const [kinds, expected] of [
+    [['missing'], '条目缺失'],
+    [['extra'], '条目多余'],
+    [['missing', 'extra'], '条目缺失、条目多余'],
+    [['stale_url'], '地址过期'],
+    [['stale_fields'], '字段过期'],
+  ]) {
+    driftKinds = kinds;
+    doc.dispatchEvent(new window.Event('sluice:refresh'));
+    await wait(120);
+    const text = doc.getElementById('ov-banner')?.textContent ?? '';
+    check(`drift banner names ${kinds.join('+')}`, text.includes(expected), text.trim());
+  }
+
+  driftKinds = [];
+  doc.dispatchEvent(new window.Event('sluice:refresh'));
+  await wait(120);
+  check(
+    'no drift clears the banner',
+    (doc.getElementById('ov-banner')?.textContent ?? '').trim() === '',
+    doc.getElementById('ov-banner')?.textContent,
+  );
 
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: '3', metaKey: true, bubbles: true }));
   await wait(180);

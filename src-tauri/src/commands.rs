@@ -336,6 +336,7 @@ pub fn check_client_drift(state: State<'_, AppState>) -> CmdResult<DriftReport> 
         .into_iter()
         .map(|k| match k {
             DriftKind::Missing => "missing".to_string(),
+            DriftKind::Extra => "extra".to_string(),
             DriftKind::StaleUrl => "stale_url".to_string(),
             DriftKind::StaleFields => "stale_fields".to_string(),
             DriftKind::Unparseable => "unparseable".to_string(),

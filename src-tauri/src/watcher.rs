@@ -24,6 +24,11 @@ use crate::state::AppState;
 const MAX_WRITES: usize = 3;
 const WINDOW: Duration = Duration::from_secs(600);
 const DEBOUNCE: Duration = Duration::from_millis(300);
+/// How long the watcher waits for a file event before checking anyway.
+///
+/// A missing or unreadable target generates no events, so without this tick an
+/// unconfigured machine would sit idle forever instead of being set up.
+const IDLE_TICK: Duration = Duration::from_secs(5);
 
 struct HealState {
     /// Hash of the content we last wrote, to ignore our own event.
@@ -48,8 +53,6 @@ pub fn spawn(app: AppHandle) {
     });
 
     std::thread::spawn(move || {
-        let mut watching: Option<PathBuf> = None;
-
         loop {
             let Some(path) = resolve(&app) else {
                 // No client path: nothing to watch. Re-check later in case the
@@ -65,11 +68,6 @@ pub fn spawn(app: AppHandle) {
                 continue;
             };
 
-            if watching.as_ref() == Some(&path) {
-                std::thread::sleep(Duration::from_secs(10));
-                continue;
-            }
-
             let (tx, rx) = std::sync::mpsc::channel();
             let mut watcher = match notify::recommended_watcher(move |res| {
                 let _ = tx.send(res);
@@ -83,29 +81,42 @@ pub fn spawn(app: AppHandle) {
             };
 
             use notify::Watcher;
-            if let Err(e) = watcher.watch(&parent, notify::RecursiveMode::NonRecursive) {
-                // The directory may not exist yet. Retry rather than creating it:
-                // a wrong path must not leave a stray tree on disk.
-                tracing::debug!(error = %e, dir = %parent.display(), "client dir not watchable yet");
+            let watched = watcher.watch(&parent, notify::RecursiveMode::NonRecursive).is_ok();
+            if !watched {
+                // The directory may not exist yet — the normal state on a
+                // machine that has never run the client's custom-model flow.
+                // Settle the target first (that is what creates it), then come
+                // back for a real watch. No stray tree is left behind when
+                // there is nothing to write.
+                tracing::debug!(dir = %parent.display(), "client dir not watchable yet");
+                handle_change(&app, &path, &heal);
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
             }
 
-            watching = Some(path);
+            // Heal once on bind: an absent file produces no events, so an
+            // event-driven repair alone would never configure a fresh machine.
+            // This also covers a path just changed in Settings.
+            handle_change(&app, &path, &heal);
 
-            while let Ok(event) = rx.recv() {
-                if event.is_err() {
-                    continue;
+            loop {
+                match rx.recv_timeout(IDLE_TICK) {
+                    Ok(Ok(_)) => {
+                        // Coalesce bursts of events.
+                        std::thread::sleep(DEBOUNCE);
+                        while rx.try_recv().is_ok() {}
+                    }
+                    Ok(Err(_)) => continue,
+                    // Nothing happened for a while. Check anyway: the file can
+                    // be deleted or unreadable without any event reaching us.
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 }
-
-                // Coalesce bursts of events.
-                std::thread::sleep(DEBOUNCE);
-                while rx.try_recv().is_ok() {}
 
                 let Some(current) = resolve(&app) else {
                     break;
                 };
-                if current != *watching.as_ref().unwrap() {
+                if current != path {
                     // Path changed in Settings: drop this watcher and re-bind.
                     break;
                 }
@@ -137,17 +148,24 @@ fn handle_change(app: &AppHandle, path: &Path, heal: &HealState) {
         return;
     }
 
-    let current_hash = match content_hash(path) {
-        Ok(Some(h)) => h,
-        Ok(None) => return, // deleted; wait for the next write
-        Err(_) => return,
-    };
-
-    if *heal.last_written.lock().unwrap() == Some(current_hash) {
-        return; // our own write landed
+    // A missing file is not a reason to stand still: that is exactly the state
+    // a machine is in before its first sync, and drift already treats it as
+    // "nothing to repair". Only our own just-written content is skipped.
+    if let Ok(Some(h)) = content_hash(path) {
+        if *heal.last_written.lock().unwrap() == Some(h) {
+            return; // our own write landed
+        }
     }
 
-    let desired = cfg.desired_models(port, &state.models());
+    // Same guard as the UI's sync: when nothing selected resolves locally,
+    // writing would delete entries the user still wants.
+    let desired = match state.resolve_client_sync(port) {
+        Ok((_, desired)) => desired,
+        Err(e) => {
+            tracing::debug!(reason = %e, "skipping automatic repair");
+            return;
+        }
+    };
 
     let kinds = match client_sync::drift(path, &desired) {
         Ok(k) => k,

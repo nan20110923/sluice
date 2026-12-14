@@ -4,6 +4,38 @@ All notable changes to Sluice are documented here. The release workflow copies
 the section for the pushed tag into the GitHub Release body, and that same text
 is what the in-app update card shows — so keep entries user-facing.
 
+## 0.3.1
+
+Everything here is about the same complaint: on a machine that had never been
+configured, Sluice said the client's models had changed when nothing had, and
+the client never actually got set up.
+
+- **A machine that never synced now configures itself.** The client watcher only
+  reacted to file changes, but a `models.json` that does not exist produces no
+  events — so a fresh install, or a PC whose client never had a custom model,
+  stayed unconfigured until someone pressed sync. It now checks on start and
+  again on an idle timer, creating the file when models are selected.
+- **The overview no longer warns about models you never selected.** On a machine
+  that had never synced — including a fresh Windows install — the banner claimed
+  the client's managed entries had changed and were "missing", while pressing
+  sync did nothing and the warning stayed. An absent `models.json` is now read as
+  an empty document: nothing selected means nothing to repair, and a selection
+  means the next sync creates the file.
+- **Unselecting a model is described as what it is.** Extra managed entries used
+  to be reported as "missing"; the banner now says the entries are surplus.
+  Every warning the overview shows is now something pressing sync actually
+  clears — the one test that was missing from the drift detector.
+- **A broken `models.json` finally gets its warning.** The "cannot parse, not
+  writing" message never appeared, because the parse failure was thrown as a
+  command error and the banner was cleared as if nothing was wrong. It is now
+  reported, which matters: it is the message that explains why Sluice refuses
+  to touch the file.
+- **Sync refuses to delete models it cannot resolve.** Selected models are
+  resolved through a local metadata cache; if that cache was empty (a fresh
+  install that never pulled the model list), a sync saw "nothing selected" and
+  removed the entries anyway. It now stops and asks for a model refresh instead —
+  and the automatic repair uses the same check, so it cannot delete them either.
+
 ## 0.3.0
 
 Sluice now builds and runs on Windows, from the same tag and the same release feed as
